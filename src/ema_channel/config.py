@@ -14,6 +14,11 @@ FALLBACK_UNIVERSE_CSV = DATA_DIR / "nifty_midcap_100.csv"
 NSE_MIDCAP_100_URL = (
     "https://www.niftyindices.com/IndexConstituent/ind_niftymidcap100list.csv"
 )
+UPSTOX_API_BASE = "https://api.upstox.com"
+UPSTOX_TOKEN_ENV = "UPSTOX_ACCESS_TOKEN"
+COMMANDCODE_API_BASE = "https://api.commandcode.ai/provider/v1"
+COMMANDCODE_TOKEN_ENV = "COMMANDCODE_API_KEY"
+COMMANDCODE_DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
 IST_TZ = "Asia/Kolkata"
 
 
@@ -62,9 +67,19 @@ class CostConfig:
 class DataConfig:
     """Market data download and caching parameters."""
 
+    source: str = "upstox"  # "upstox" or "yfinance"
     daily_period: str = "2y"
-    hourly_period: str = "730d"  # Max supported by Yahoo Finance for 1h bars
+    hourly_period: str = "730d"  # ~2 years of 1h bars (chunked for Upstox V3)
     cache_ttl_daily_minutes: int = 360
     cache_ttl_hourly_minutes: int = 15
     use_cache: bool = True
     cache_dir: Path = CACHE_DIR
+    upstox_access_token: str | None = None  # Falls back to UPSTOX_ACCESS_TOKEN env var
+    upstox_request_delay_s: float = 0.05  # Gentle pacing well under 50 req/s
+    upstox_chunk_days_hourly: int = 85  # Safely under V3 1-quarter cap per request
+
+    def __post_init__(self) -> None:
+        if self.source not in {"upstox", "yfinance"}:
+            raise ValueError("source must be one of: 'upstox', 'yfinance'")
+        if self.upstox_chunk_days_hourly < 1 or self.upstox_chunk_days_hourly > 90:
+            raise ValueError("upstox_chunk_days_hourly must be between 1 and 90")

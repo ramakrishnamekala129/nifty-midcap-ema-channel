@@ -15,10 +15,13 @@ Multi-timeframe (`1H`, `2H`, `1D`) swing trading screener, lookahead-free backte
 
 ```bash
 python3 -m venv .venv
-source .venv/bin/activate
+source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 
-# Scan live Nifty Midcap 100 stocks
+# Set your daily Upstox API access token (default data source: Upstox V3)
+export UPSTOX_ACCESS_TOKEN="<your_daily_upstox_token>"   # PowerShell: $env:UPSTOX_ACCESS_TOKEN="..."
+
+# Scan live Nifty Midcap 100 stocks via Upstox V3 (pass --source yfinance for Yahoo Finance fallback)
 python -m ema_channel scan --length 9 --entry-tf either --stop-type atr --atr-mult 2.0
 
 # Backtest a single configuration
@@ -29,6 +32,10 @@ python -m ema_channel compare --lengths 9 13 --entry-tfs 1h 2h either --exit-tfs
 
 # Export chart-ready JSON and interactive HTML visual confirmation report
 python -m ema_channel visualize --length 9 --entry-tf either --top 10
+
+# Run the 6-subagent trading desk (Upstox News API + Command Code deepseek/deepseek-v4.1-flash or Gemini SDK)
+export COMMANDCODE_API_KEY="<your_commandcode_key>"
+python -m ema_channel desk --provider commandcode --model deepseek/deepseek-v4.1-flash --news-source upstox --top 10 --pool 25 --capital 100000 --risk-pct 1.0
 ```
 
 ## Antigravity AI Visual Confirmation Skill

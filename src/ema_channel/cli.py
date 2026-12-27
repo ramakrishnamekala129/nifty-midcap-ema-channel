@@ -14,9 +14,11 @@ from rich.table import Table
 from ema_channel.ai_confirm import confirm_candidates
 from ema_channel.backtester import backtest_universe
 from ema_channel.config import CostConfig, DataConfig, OUTPUT_DIR, StrategyConfig
-from ema_channel.data_loader import fetch_multi_timeframe
+from ema_channel.data_loader import fetch_multi_timeframe_for_stock
 from ema_channel.screener import scan_universe
 from ema_channel.universe import StockInfo, load_nifty_midcap_100
+from ema_channel.trading_desk import run_trading_desk
+from ema_channel.upstox_client import UpstoxAuthError, UpstoxClient
 from ema_channel.visualizer import build_chart_bundle, write_visual_outputs
 
 console = Console()
@@ -27,13 +29,31 @@ def _load_market_data(
     data_cfg: DataConfig,
 ) -> dict[str, dict[str, pd.DataFrame]]:
     market_data: dict[str, dict[str, pd.DataFrame]] = {}
-    with console.status(f"[bold cyan]Fetching 1D & 1H data for {len(stocks)} stocks...[/]"):
+    upstox_client: UpstoxClient | None = None
+    if data_cfg.source == "upstox":
+        upstox_client = UpstoxClient(
+            access_token=data_cfg.upstox_access_token,
+            request_delay_s=data_cfg.upstox_request_delay_s,
+        )
+
+    source_label = "Upstox V3" if data_cfg.source == "upstox" else "Yahoo Finance"
+    with console.status(
+        f"[bold cyan]Fetching 1D & 1H data from {source_label} for {len(stocks)} stocks...[/]"
+    ):
         for stock in stocks:
-            market_data[stock.symbol] = fetch_multi_timeframe(stock.yf_ticker, data_cfg)
+            market_data[stock.symbol] = fetch_multi_timeframe_for_stock(
+                stock, data_cfg, upstox_client=upstox_client
+            )
     return market_data
 
 
 def _add_common_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--source",
+        choices=["upstox", "yfinance"],
+        default="upstox",
+        help="Market data provider (default: upstox)",
+    )
     parser.add_argument("--length", type=int, default=9, help="EMA channel length (9 or 13)")
     parser.add_argument(
         "--entry-tf",
@@ -79,7 +99,7 @@ def _strategy_from_args(args: argparse.Namespace) -> StrategyConfig:
 
 def _cmd_scan(args: argparse.Namespace) -> None:
     cfg = _strategy_from_args(args)
-    data_cfg = DataConfig(use_cache=not args.no_cache)
+    data_cfg = DataConfig(source=args.source, use_cache=not args.no_cache)
     stocks = load_nifty_midcap_100(
         refresh=args.refresh_universe, limit=args.limit, symbols=args.symbols
     )
@@ -117,7 +137,7 @@ def _cmd_scan(args: argparse.Namespace) -> None:
 def _cmd_backtest(args: argparse.Namespace) -> None:
     cfg = _strategy_from_args(args)
     costs = CostConfig(slippage_pct=args.slippage_pct, round_trip_fee_pct=args.fee_pct)
-    data_cfg = DataConfig(use_cache=not args.no_cache)
+    data_cfg = DataConfig(source=args.source, use_cache=not args.no_cache)
     stocks = load_nifty_midcap_100(
         refresh=args.refresh_universe, limit=args.limit, symbols=args.symbols
     )
@@ -141,7 +161,7 @@ def _cmd_backtest(args: argparse.Namespace) -> None:
 
 def _cmd_compare(args: argparse.Namespace) -> None:
     costs = CostConfig(slippage_pct=args.slippage_pct, round_trip_fee_pct=args.fee_pct)
-    data_cfg = DataConfig(use_cache=not args.no_cache)
+    data_cfg = DataConfig(source=args.source, use_cache=not args.no_cache)
     stocks = load_nifty_midcap_100(
         refresh=args.refresh_universe, limit=args.limit, symbols=args.symbols
     )
@@ -189,7 +209,7 @@ def _cmd_compare(args: argparse.Namespace) -> None:
 
 def _cmd_visualize(args: argparse.Namespace) -> None:
     cfg = _strategy_from_args(args)
-    data_cfg = DataConfig(use_cache=not args.no_cache)
+    data_cfg = DataConfig(source=args.source, use_cache=not args.no_cache)
     stocks = load_nifty_midcap_100(
         refresh=args.refresh_universe, limit=args.limit, symbols=args.symbols
     )
@@ -208,6 +228,85 @@ def _cmd_visualize(args: argparse.Namespace) -> None:
         table.add_row(v.symbol, r.category, v.verdict, f"{v.confidence}%", v.engine, v.summary)
     console.print(table)
     console.print(f"[green]Chart JSON:[/] {json_path}")
+    console.print(f"[green]Interactive HTML:[/] {html_path}")
+
+
+def _cmd_desk(args: argparse.Namespace) -> None:
+    cfg = _strategy_from_args(args)
+    data_cfg = DataConfig(source=args.source, use_cache=not args.no_cache)
+    stocks = load_nifty_midcap_100(
+        refresh=args.refresh_universe, limit=args.limit, symbols=args.symbols
+    )
+    market_data = _load_market_data(stocks, data_cfg)
+    results = scan_universe(stocks, market_data, cfg)
+
+    desk = run_trading_desk(
+        results,
+        market_data=market_data,
+        config=cfg,
+        top_n=args.top,
+        max_pool=args.pool,
+        capital=args.capital,
+        risk_pct=args.risk_pct,
+        max_per_sector=args.max_per_sector,
+        reward_r1=args.reward_r1,
+        reward_r2=args.reward_r2,
+        enable_news=not args.no_news,
+        news_source=args.news_source,
+        symbol_to_key={s.symbol: s.upstox_instrument_key for s in stocks},
+        symbol_to_isin={s.symbol: s.isin for s in stocks},
+        enable_enrichment=not args.no_enrichment,
+        use_sdk=not args.no_sdk,
+        provider=args.provider,
+        model=args.model,
+    )
+
+    console.print(
+        f"\n[bold cyan]Market Regime:[/] {desk.market_regime} "
+        f"({desk.breadth.get('above_or_breakout_pct', 0)}% ABOVE/BO, "
+        f"{desk.breadth.get('below_pct', 0)}% BELOW) — {desk.regime_summary} "
+        f"[dim][engine={desk.engine}][/]"
+    )
+
+    table = Table(title=f"Multi-Agent Trading Desk — Top {len(desk.entries)} Entry Setups (PAPER ONLY)")
+    for col in ["#", "Symbol", "Sector", "Gr", "Verdict", "News", "Type", "Entry", "SL", "T1", "T2", "Qty", "Cap₹", "Chg₹", "Risk%", "Conf%"]:
+        table.add_column(col)
+    for e in desk.entries:
+        table.add_row(
+            str(e.rank),
+            e.symbol,
+            e.industry[:16],
+            e.quality_grade,
+            e.verdict,
+            e.news_sentiment,
+            e.entry_type.replace("_", " ")[:14],
+            f"{e.entry_price:.2f}",
+            f"{e.stop_loss:.2f}",
+            f"{e.target_1:.2f}",
+            f"{e.target_2:.2f}",
+            str(e.quantity),
+            f"{e.capital_required:,.0f}",
+            f"{e.est_charges_rs:.0f}" if e.est_charges_rs > 0 else "—",
+            f"{e.risk_pct:.2f}%",
+            f"{e.confidence}%",
+        )
+    console.print(table)
+
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = args.output_dir / "multi_agent_top10.csv"
+    json_path = args.output_dir / "multi_agent_top10.json"
+    pd.DataFrame([e.to_csv_row() for e in desk.entries]).to_csv(csv_path, index=False)
+    json_path.write_text(json.dumps(desk.to_dict(), indent=2), encoding="utf-8")
+
+    by_sym = {r.symbol: r for r in results}
+    top_scans = [by_sym[e.symbol] for e in desk.entries if e.symbol in by_sym]
+    verdicts = [e.to_confirmation_verdict() for e in desk.entries]
+    bundle = build_chart_bundle(top_scans, market_data, verdicts, cfg, max_bars=args.max_bars)
+    chart_json, html_path = write_visual_outputs(bundle, args.output_dir)
+
+    console.print(f"[green]Desk CSV:[/] {csv_path}")
+    console.print(f"[green]Desk JSON:[/] {json_path}")
+    console.print(f"[green]Chart JSON:[/] {chart_json}")
     console.print(f"[green]Interactive HTML:[/] {html_path}")
 
 
@@ -246,6 +345,42 @@ def build_parser() -> argparse.ArgumentParser:
     p_vis.add_argument("--no-sdk", action="store_true", help="Skip Antigravity SDK and use checklist only")
     p_vis.set_defaults(func=_cmd_visualize)
 
+    p_desk = sub.add_parser("desk", help="Run 6-subagent Antigravity SDK trading desk for top entries")
+    _add_common_args(p_desk)
+    p_desk.add_argument("--top", type=int, default=10, help="Number of final ranked entries")
+    p_desk.add_argument("--pool", type=int, default=25, help="Pre-filtered shortlist size sent to subagents")
+    p_desk.add_argument("--capital", type=float, default=100000.0, help="Account capital in INR for sizing")
+    p_desk.add_argument("--risk-pct", type=float, default=1.0, help="Max risk per trade (%% of capital)")
+    p_desk.add_argument("--max-per-sector", type=int, default=2, help="Max picks per industry sector")
+    p_desk.add_argument("--reward-r1", type=float, default=2.0, help="R-multiple for Target 1")
+    p_desk.add_argument("--reward-r2", type=float, default=3.0, help="R-multiple for Target 2")
+    p_desk.add_argument("--max-bars", type=int, default=60, help="Bars per timeframe in chart bundle")
+    p_desk.add_argument("--no-news", action="store_true", help="Disable news lookup on news_catalyst_agent")
+    p_desk.add_argument(
+        "--news-source",
+        choices=["upstox", "rss", "auto"],
+        default="upstox",
+        help="News source for Command Code news_catalyst_agent (default: upstox)",
+    )
+    p_desk.add_argument(
+        "--no-enrichment",
+        action="store_true",
+        help="Skip Upstox FII/DII/PCR, fundamentals, corporate actions, and brokerage calls",
+    )
+    p_desk.add_argument("--no-sdk", action="store_true", help="Use deterministic offline desk ranker")
+    p_desk.add_argument(
+        "--provider",
+        choices=["auto", "commandcode", "gemini", "rule"],
+        default="auto",
+        help="AI provider for multi-agent desk (default: auto)",
+    )
+    p_desk.add_argument(
+        "--model",
+        default=None,
+        help="Model ID override (e.g. deepseek/deepseek-v4.1-flash for commandcode)",
+    )
+    p_desk.set_defaults(func=_cmd_desk)
+
     return parser
 
 
@@ -256,4 +391,8 @@ def main(argv: list[str] | None = None) -> None:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(levelname)s: %(message)s",
     )
-    args.func(args)
+    try:
+        args.func(args)
+    except UpstoxAuthError as exc:
+        console.print(f"[bold red]Authentication error:[/] {exc}")
+        raise SystemExit(1) from exc

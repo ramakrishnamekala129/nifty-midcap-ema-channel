@@ -23,6 +23,8 @@ class StockInfo:
     yf_ticker: str
     company_name: str
     industry: str
+    isin: str = ""
+    upstox_instrument_key: str = ""
 
 
 def _parse_universe_df(df: pd.DataFrame) -> list[StockInfo]:
@@ -38,12 +40,17 @@ def _parse_universe_df(df: pd.DataFrame) -> list[StockInfo]:
         if not raw_sym or raw_sym == "NAN" or raw_sym in seen:
             continue
         seen.add(raw_sym)
+        raw_isin = str(row.get("ISIN Code", "")).strip().upper()
+        isin = "" if not raw_isin or raw_isin == "NAN" else raw_isin
+        instrument_key = f"NSE_EQ|{isin}" if isin else ""
         stocks.append(
             StockInfo(
                 symbol=raw_sym,
                 yf_ticker=f"{raw_sym}.NS",
                 company_name=str(row.get("Company Name", raw_sym)).strip(),
                 industry=str(row.get("Industry", "Unknown")).strip(),
+                isin=isin,
+                upstox_instrument_key=instrument_key,
             )
         )
     return stocks

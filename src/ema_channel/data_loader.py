@@ -10,6 +10,13 @@ import pandas as pd
 import yfinance as yf
 
 from ema_channel.config import DataConfig, IST_TZ
+from ema_channel.universe import StockInfo
+from ema_channel.upstox_client import (
+    UpstoxAuthError,
+    UpstoxClient,
+    UpstoxError,
+    UpstoxInvalidKeyError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -118,9 +125,16 @@ def resample_to_2h(df_1h: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def _cache_path(cache_dir: Path, ticker: str, interval: str, period: str) -> Path:
-    safe_ticker = ticker.replace("^", "").replace("/", "_").replace(".", "_")
-    return cache_dir / f"{safe_ticker}_{interval}_{period}.csv"
+def _cache_path(
+    cache_dir: Path,
+    ticker: str,
+    interval: str,
+    period: str,
+    prefix: str = "",
+) -> Path:
+    safe_ticker = ticker.replace("^", "").replace("/", "_").replace(".", "_").replace("|", "_")
+    tag = f"{prefix}_" if prefix else ""
+    return cache_dir / f"{tag}{safe_ticker}_{interval}_{period}.csv"
 
 
 def _is_cache_fresh(path: Path, ttl_minutes: int) -> bool:
@@ -193,12 +207,99 @@ def fetch_symbol_data(
     return pd.DataFrame(columns=OHLCV_COLS)
 
 
+def fetch_upstox_symbol_data(
+    symbol: str,
+    instrument_key: str,
+    interval: str,
+    period: str,
+    client: UpstoxClient,
+    config: DataConfig | None = None,
+) -> pd.DataFrame:
+    """Download OHLCV data for a single instrument via Upstox API V3 with disk caching."""
+    cfg = config or DataConfig()
+    ttl = cfg.cache_ttl_daily_minutes if interval == "1d" else cfg.cache_ttl_hourly_minutes
+    cpath = _cache_path(cfg.cache_dir, symbol, interval, period, prefix="upstox")
+
+    if cfg.use_cache and _is_cache_fresh(cpath, ttl):
+        try:
+            cached = _read_cache(cpath)
+            if not cached.empty:
+                return cached
+        except Exception as exc:
+            logger.debug("Upstox cache read failed for %s: %s", cpath, exc)
+
+    try:
+        norm = client.fetch_historical_candles(
+            instrument_key=instrument_key,
+            interval=interval,
+            period=period,
+            chunk_days_hourly=cfg.upstox_chunk_days_hourly,
+        )
+        if not norm.empty:
+            if cfg.use_cache:
+                _write_cache(cpath, norm)
+            return norm
+    except UpstoxAuthError:
+        raise
+    except UpstoxInvalidKeyError as exc:
+        logger.warning("Skipping %s: %s", symbol, exc)
+    except UpstoxError as exc:
+        logger.warning("Failed Upstox fetch for %s (%s): %s", symbol, interval, exc)
+
+    # Fallback to stale cache if available
+    if cpath.exists():
+        try:
+            return _read_cache(cpath)
+        except Exception:
+            pass
+
+    return pd.DataFrame(columns=OHLCV_COLS)
+
+
+def fetch_multi_timeframe_for_stock(
+    stock: StockInfo,
+    config: DataConfig | None = None,
+    upstox_client: UpstoxClient | None = None,
+) -> dict[str, pd.DataFrame]:
+    """Fetch 1D and 1H data for a StockInfo using the configured data source."""
+    cfg = config or DataConfig()
+    if cfg.source == "upstox":
+        client = upstox_client or UpstoxClient(
+            access_token=cfg.upstox_access_token,
+            request_delay_s=cfg.upstox_request_delay_s,
+        )
+        instrument_key = stock.upstox_instrument_key
+        if not instrument_key:
+            resolved = client.search_nse_instrument_key(stock.symbol)
+            if not resolved:
+                logger.warning("Could not resolve Upstox instrument key for %s", stock.symbol)
+                return {
+                    "1d": pd.DataFrame(columns=OHLCV_COLS),
+                    "1h": pd.DataFrame(columns=OHLCV_COLS),
+                    "2h": pd.DataFrame(columns=OHLCV_COLS),
+                }
+            instrument_key = resolved
+
+        df_1d = fetch_upstox_symbol_data(
+            stock.symbol, instrument_key, interval="1d", period=cfg.daily_period, client=client, config=cfg
+        )
+        df_1h = fetch_upstox_symbol_data(
+            stock.symbol, instrument_key, interval="1h", period=cfg.hourly_period, client=client, config=cfg
+        )
+    else:
+        df_1d = fetch_symbol_data(stock.yf_ticker, interval="1d", period=cfg.daily_period, config=cfg)
+        df_1h = fetch_symbol_data(stock.yf_ticker, interval="1h", period=cfg.hourly_period, config=cfg)
+
+    df_2h = resample_to_2h(df_1h) if not df_1h.empty else pd.DataFrame(columns=OHLCV_COLS)
+    return {"1d": df_1d, "1h": df_1h, "2h": df_2h}
+
+
 def fetch_multi_timeframe(
     ticker: str,
     config: DataConfig | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """Fetch 1D and 1H data for a ticker and derive session-aligned 2H bars."""
-    cfg = config or DataConfig()
+    """Fetch 1D and 1H data for a ticker (Yahoo Finance) and derive session-aligned 2H bars."""
+    cfg = config or DataConfig(source="yfinance")
     df_1d = fetch_symbol_data(ticker, interval="1d", period=cfg.daily_period, config=cfg)
     df_1h = fetch_symbol_data(ticker, interval="1h", period=cfg.hourly_period, config=cfg)
     df_2h = resample_to_2h(df_1h) if not df_1h.empty else pd.DataFrame(columns=OHLCV_COLS)

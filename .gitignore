@@ -7,4 +7,5 @@ data/cache/
 output/
 .env
 *.env
+upstox_token*.json
 .DS_Store
