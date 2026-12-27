@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nifty-midcap-ema-channel"
+version = "0.1.0"
+description = "Nifty Midcap 100 EMA High/Low Channel (9/13) Multi-Timeframe (1H/2H/1D) Screener, Backtester & Visual Confirmation Tool"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas>=2.2",
+    "numpy>=1.26",
+    "yfinance>=0.2.50",
+    "requests>=2.31",
+    "rich>=13.7",
+]
+
+[project.optional-dependencies]
+ai = ["google-antigravity"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+ema-channel = "ema_channel.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
