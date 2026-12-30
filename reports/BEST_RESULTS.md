@@ -78,3 +78,18 @@ Source: [posdays_1y_grid.csv](posdays_1y_grid.csv) (`1,620` combos, `136` qualif
 - **Rank #27 (Most Green Days at `RVol > 1.50` BE)**: `SECTOR_1D>25 | SHORT_ONLY | S1_S2 | RVol>1.50 | SL1.5_BE0.6_TP2.0` — `139` trades · `69.78%` WR · `+13.74%` sum · PF `1.26` · **`56` pos / `30` neg / `164` no-trade (`65.12%` green)** · OOS **`+13.77%` / PF `1.55` / `68.18%` green**.
 - **Rank #107 (Best Pure TP Profit at `RVol > 1.50`, No BE)**: `SECTOR_1D>25 | SHORT_ONLY | S1_S2 | RVol>1.50 | SL1.5_TP1.5` — `139` trades · `57.55%` WR · **`+22.09%` sum (`+2.21%` 10-slot)** · PF **`1.30`** · Ret/DD **`1.76`** · **`45` pos / `41` neg / `164` no-trade (`52.33%` green)** · OOS **`+11.37%` / PF `1.29` / `56.82%` green**.
 - Trade logs: [posdays_1y_rvol15_best_trades.csv](posdays_1y_rvol15_best_trades.csv) (`149` trades) & [posdays_1y_rvol15_best_latest_50_trades.csv](posdays_1y_rvol15_best_latest_50_trades.csv) (latest `50`).
+
+---
+
+## 6. Simple & Effective Winners (Anti-Overfitting — Rule 12)
+
+Stripping away stacked filters (no DI direction, no BE scratch locks, no L/S hybrid splitting, no rolling re-optimization), these **4 simple, high-sample rules** all stayed profitable in **both** Full 1-Year (`250d`) **and** unseen 30% OOS (`75d`):
+
+| Goal | Simple Strategy *(fewest rules)* | Trades | WR % | Sum Net % | PF | 10-Slot DD % | **Pos / Neg / No-Tr** | **% Green** | Win/Loss Streak | OOS Sum % / PF / % Green |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| **Simplest Max Profit** *(no ADX)* | `NO_ADX \| BOTH \| R1_R2/S1_S2 \| RVol>3.0 \| SL1.0_ST` | **473** | 33.83% | **+59.17%** | 1.21 | 2.21% | 84 / 131 / 35 | 39.07% | 3 / 6 | **`+27.73%`** / 1.31 / 39.68% |
+| **Best Balanced (1 filter)** | `SECTOR_1H>25 \| BOTH \| R1_R2/S1_S2 \| RVol>3.0 \| SL1.0_ST` | **283** | 36.40% | **+59.86%** | **1.37** | **1.60%** | 62 / 96 / 92 | 39.24% | 4 / 11 | **`+20.42%`** / **1.40** / 41.67% |
+| **Best Simple High-Green (1 filter)** | `SECTOR_1D>25 \| SHORT_ONLY \| S1_S2 \| RVol>2.0 \| SL1.5_TP1.5` | **104** | **60.58%** | +25.18% | **1.49** | **0.76%** | **42 / 32 / 176** | **56.76%** | **4 / 4** | **`+10.68%`** / **1.42** / **61.11%** |
+| **Best Simple High-Green (no ADX)** | `NO_ADX \| SHORT_ONLY \| S1_S2 \| RVol>3.0 \| SL2.0_TP1.5` | **152** | **60.53%** | +19.25% | 1.21 | 1.53% | **67 / 43 / 140** | **60.91%** | **8 / 4** | **`+5.06%`** / 1.18 / **65.63%** |
+
+> **Why these beat the heavily filtered winners**: Every rule above uses `104–473` trades, requires zero narrow threshold stacking, avoids tiny `BE_SL` fee scratches, and held its edge **both** in-sample and out-of-sample.
