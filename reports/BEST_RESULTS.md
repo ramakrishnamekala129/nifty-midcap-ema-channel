@@ -93,3 +93,18 @@ Stripping away stacked filters (no DI direction, no BE scratch locks, no L/S hyb
 | **Best Simple High-Green (no ADX)** | `NO_ADX \| SHORT_ONLY \| S1_S2 \| RVol>3.0 \| SL2.0_TP1.5` | **152** | **60.53%** | +19.25% | 1.21 | 1.53% | **67 / 43 / 140** | **60.91%** | **8 / 4** | **`+5.06%`** / 1.18 / **65.63%** |
 
 > **Why these beat the heavily filtered winners**: Every rule above uses `104–473` trades, requires zero narrow threshold stacking, avoids tiny `BE_SL` fee scratches, and held its edge **both** in-sample and out-of-sample.
+
+---
+
+## 7. High-Frequency, Fee-Safe Win-Rate Study (Rules 13 & 14)
+
+Source: [freq_wr75_1y_grid.csv](freq_wr75_1y_grid.csv) (`TOP10` vs `TOP20` pool, `trades >= 250/yr`, tested at **both** `0.06%` model cost and **`0.11%` realistic retail fee = `₹55/₹50k`**)
+
+| Rank | Pool | Strategy | Trades | Active (Tr/d) | WR (`0.06%` / `0.11%`) | Sum (`0.06%` / `0.11%`) | PF (`0.11%`) | 10-Slot DD (`0.11%`) | **Pos / Neg / No-Tr (`0.11%`)** | **% Green (`0.11%`)** | Win/Loss Strk | OOS (`0.11%`) Sum / PF / WR |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| **#1** | `TOP20` | `NO_ADX \| SHORT_ONLY \| S1_PLUS \| RVol>3.0 \| SL2.0_BE0.6_L0.20_TP2.0` | **517** | 189 (`2.74`) | **70.60% / 68.67%** | **+38.26% / +12.41%** | 1.05 | 3.84% | **115 / 74 / 61** | **60.85%** | **8 / 5** | **`+7.36%` / `1.12` / `69.86%`** |
+| **#2** | `TOP10` | `NO_ADX \| SHORT_ONLY \| S1_PLUS \| RVol>3.0 \| SL2.0_BE0.6_L0.20_TP2.0` | **441** | 185 (`2.38`) | **70.29% / 68.48%** | +13.09% (`0.11%`) | 1.07 | 4.11% | **111 / 74 / 65** | **60.00%** | 8 / 7 | **`+7.20%` / `1.14` / `70.16%`** |
+| **#3** | `TOP10` | `SECTOR_1H>25 \| BOTH \| R1_R2/S1_S2 \| RVol>3.0 \| SL1.0_ST` | **283** | 158 (`1.79`) | 36.40% / 36.40% | **`+45.71%` (`0.11%`)** | **1.27** | **1.68%** | 62 / 96 / 92 | 39.24% | 4 / 11 | **`+15.97%` / `1.30` / `33.71%`** |
+| **#7** | `TOP10` | `NO_ADX \| BOTH \| R1_R2/S1_S2 \| RVol>3.0 \| SL1.0_ST` | **473** | **215** (`2.20`) | 33.83% / 33.83% | **`+35.52%` (`0.11%`)** | 1.12 | 3.16% | 81 / 134 / 35 | 37.67% | 3 / 6 | **`+20.43%` / `1.22` / `31.51%`** |
+
+- Trade logs: [freq_wr75_1y_best_trades.csv](freq_wr75_1y_best_trades.csv) (`517` trades) & [freq_wr75_1y_best_latest_50_trades.csv](freq_wr75_1y_best_latest_50_trades.csv) (latest `50`).

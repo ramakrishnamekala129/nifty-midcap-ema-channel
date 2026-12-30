@@ -1,0 +1,5 @@
+Package {
+    name: "blood_freq_wr75"
+    version: "0.1.0"
+    entry: "blood_freq_wr75.main"
+}

@@ -79,3 +79,8 @@ See [blood_posdays_opt/README.md](blood_posdays_opt/README.md) for the Rule 11 o
 - `reports/posdays_1y_best_trades.csv` / `reports/posdays_1y_best_latest_50_trades.csv` — Full **73 trades** (+ latest **50**) of Rank #1
 - `reports/posdays_1y_rvol15_best_trades.csv` / `reports/posdays_1y_rvol15_best_latest_50_trades.csv` — Full **149 trades** (+ latest **50**) of best `RVol > 1.50` strategy (Rank #9)
 
+### 1-Year High-Frequency, Fee-Safe 75%+ WR Study (`blood_freq_wr75/`)
+See [blood_freq_wr75/README.md](blood_freq_wr75/README.md) for the Rules 10–14 study (`>= 250` trades/yr, tested at `0.06%` and realistic `0.11%` retail fees):
+- `reports/freq_wr75_1y_grid.csv` — All 10 qualifying high-frequency strategies
+- `reports/freq_wr75_1y_best_trades.csv` / `reports/freq_wr75_1y_best_latest_50_trades.csv` — Full **517 trades** (+ latest **50**) of Rank #1
+
