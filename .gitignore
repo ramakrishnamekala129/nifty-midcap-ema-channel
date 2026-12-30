@@ -11,3 +11,4 @@ upstox_token*.json
 .DS_Store
 blood_scanner/scanner
 blood_optimizer/optimizer
+blood_walkforward/wf

@@ -59,3 +59,11 @@ See [blood_optimizer/README.md](blood_optimizer/README.md) for the 963-combinati
 - `reports/backtest_3m_best_latest_50_trades.csv` — Latest 50 trades CSV
 - `reports/backtest_3m_top_stocks.csv` — Per-stock performance leaderboard
 
+### 1-Year Backtest, 70/30 OOS & Rolling Walk-Forward (`blood_walkforward/`)
+See [blood_walkforward/README.md](blood_walkforward/README.md) for the **250-trading-day** (`2025-12-23` to `2026-12-29`) validation suite:
+- `reports/wf_1y_grid_full.csv` — Full 1-year parameter grid
+- `reports/wf_1y_is_oos_split.csv` — 70/30 In-Sample vs Out-of-Sample comparison
+- `reports/wf_1y_folds.csv` — 9-fold rolling Walk-Forward results
+- `reports/wf_1y_oos_trades.csv` / `reports/wf_1y_oos_latest_50_trades.csv` — Stitched WFA OOS trades
+- `reports/wf_1y_hybrid_trades.csv` / `reports/wf_1y_hybrid_latest_50_trades.csv` — Full 1-year Hybrid Playbook trades
+
