@@ -12,3 +12,4 @@ upstox_token*.json
 blood_scanner/scanner
 blood_optimizer/optimizer
 blood_walkforward/wf
+blood_adx_study/adx_study

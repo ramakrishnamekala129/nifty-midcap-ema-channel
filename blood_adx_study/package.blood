@@ -1,0 +1,5 @@
+Package {
+    name: "blood_adx_study"
+    version: "0.1.0"
+    entry: "blood_adx_study.main"
+}

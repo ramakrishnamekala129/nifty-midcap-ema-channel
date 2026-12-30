@@ -67,3 +67,7 @@ See [blood_walkforward/README.md](blood_walkforward/README.md) for the **250-tra
 - `reports/wf_1y_oos_trades.csv` / `reports/wf_1y_oos_latest_50_trades.csv` — Stitched WFA OOS trades
 - `reports/wf_1y_hybrid_trades.csv` / `reports/wf_1y_hybrid_latest_50_trades.csv` — Full 1-year Hybrid Playbook trades
 
+### 1-Year ADX(14) Ablation Study (`blood_adx_study/`)
+See [blood_adx_study/README.md](blood_adx_study/README.md) comparing Stock vs Nifty 50 vs 15 NSE Sector Indices across `5m`, `1H`, and `1D`:
+- `reports/adx_1y_ablation.csv` — Full 20-filter ablation table across both baselines
+
