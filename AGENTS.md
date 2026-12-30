@@ -9,5 +9,4 @@ This file defines mandatory rules for working in this repository. All agents and
 5. **Timeframe & History**: Focus on **5-minute (`5m`) candles**, with a minimum of the **past 3 months** of OHLCV data when historical data is required.
 6. **Backtest Deliverables**: Whenever the user asks for a backtest, always provide a **CSV file containing at least the latest 50 trades**.
 7. **Documentation**: Maintain accurate, up-to-date **documentation across the codebase** alongside code changes.
-8. **No Assumptions**: **Never assume any data, parameter, credential, or requirement.** If anything is missing or ambiguous, stop and ask the user.
-9. **Auto-Commit**: Automatically commit changes to git whenever changes occur (never commit secrets or tokens).
+8. **Auto-Commit**: Automatically commit changes to git whenever changes occur (never commit secrets or tokens).
