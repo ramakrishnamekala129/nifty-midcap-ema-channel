@@ -11,3 +11,4 @@ This file defines mandatory rules for working in this repository. All agents and
 7. **Documentation**: Maintain accurate, up-to-date **documentation across the codebase** alongside code changes.
 8. **Auto-Commit**: Automatically commit changes to git whenever changes occur (never commit secrets or tokens).
 9. **Best Results to Docs & GitHub**: Always record the best backtest/study results in documentation (e.g., `reports/BEST_RESULTS.md` and `README.md`), commit them to git, and push them to GitHub (`origin`).
+10. **Daily Win/Loss Reporting**: Whenever running a backtest or strategy study, always report how many trading days are **positive**, **negative**, and **no-trade** (along with `% positive days` of active days and max win/loss day streaks).
