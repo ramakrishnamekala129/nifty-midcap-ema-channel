@@ -1,0 +1,5 @@
+Package {
+    name: "blood_scanner"
+    version: "0.1.0"
+    entry: "blood_scanner.main"
+}

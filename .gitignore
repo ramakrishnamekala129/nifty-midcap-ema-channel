@@ -9,3 +9,4 @@ output/
 *.env
 upstox_token*.json
 .DS_Store
+blood_scanner/scanner

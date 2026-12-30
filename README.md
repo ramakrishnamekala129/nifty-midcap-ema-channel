@@ -40,3 +40,15 @@ python -m ema_channel desk --provider commandcode --model deepseek/deepseek-v4.1
 
 ## Antigravity AI Visual Confirmation Skill
 A workspace-scoped Antigravity skill is included at `.agents/skills/ema-channel-visual-confirm/SKILL.md`. Ask the Antigravity agent to visually confirm scan signals or backtest trades and it will review `output/chart_data.json` against the structured checklist and generate an interactive HTML report.
+
+## Blood Nifty 500 Scanner (`blood_scanner/`)
+Per [AGENTS.md](AGENTS.md), new development uses **Blood** (`v0.0.28`, pure `std`) on **Nifty 500** stocks priced **₹300–₹3,000** using **Upstox V3 `5m` OHLCV** data (3.5 months cached in `data/cache/upstox_5m/`).
+
+See [blood_scanner/README.md](blood_scanner/README.md) for methodology, build instructions, and signal definitions.
+
+Generated CSV reports in `reports/`:
+- `reports/daily_top10_scan_30d.csv` — Day-by-day Top 10 gainers & losers (600 rows across 30 trading days)
+- `reports/supertrend_comparison.csv` — `NEW_FLIP` vs `ALREADY_TRENDING` vs `CURRENT_ALL` Supertrend comparison
+- `reports/supertrend_backtest_trades.csv` — Full 250-trade backtest log
+- `reports/supertrend_latest_50_trades.csv` — Latest 50 trades CSV
+
