@@ -739,62 +739,71 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
         let top_g = if gainers.len() > 10 { 10 } else { gainers.len() }
         let top_l = if losers.len() > 10 { 10 } else { losers.len() }
 
-        // Track max 10 concurrent positions per day (Rule 4)
-        let day_taken: u64 = 0
+        // Emit all Top-10 Gainers & Losers to scan_csv and collect qualifying candidates
+        let qualified: Vec<u64> = Vec.new()
 
         for gi in 0..top_g {
-            let r = all_rows[gainers[gi]]
-            let rank = gi + 1
+            let idx = gainers[gi]
+            all_rows[idx].rank = gi + 1
+            let r = all_rows[idx]
+            let rank = r.rank
             total_scan_rows += 1
             scan_csv.push("$dstr,GAINER,$rank,${r.symbol},${fmt2(r.prev_close)},${fmt2(r.close_0945)},${fmt2(r.pct_chg)},${fmt2(r.rvol)},${r.pivot_zone},${bool_str(r.pivot_ok)},${fmt2(r.ema10)},${bool_str(r.ema10_ok)},${r.st_dir_0945},${r.st_status},${bool_str(r.base_ok)},${fmt_hhmm(r.exit_hhmm)},${fmt2(r.exit_price)},${r.exit_reason},${fmt3(r.gross_ret_pct)},${fmt3(r.net_ret_pct)},${fmt2(r.mfe_pct)},${fmt2(r.mae_pct)}\n")
-
-            if r.base_ok && day_taken < 10 {
-                day_taken += 1
-                total_trades += 1
-                trades_csv.push("$dstr,${r.symbol},LONG,${r.st_status},$rank,${fmt2(r.pct_chg)},${fmt2(r.rvol)},${r.pivot_zone},${fmt2(r.ema10)},09:45,${fmt2(r.entry_price)},${fmt_hhmm(r.exit_hhmm)},${fmt2(r.exit_price)},${r.exit_reason},${fmt3(r.gross_ret_pct)},${fmt3(r.net_ret_pct)},${fmt2(r.mfe_pct)},${fmt2(r.mae_pct)}\n")
-                st_base_all = add_stat(mut st_base_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                st_base_long = add_stat(mut st_base_long, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                if r.st_status == "NEW_FLIP" {
-                    st_new_all = add_stat(mut st_new_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                    st_new_long = add_stat(mut st_new_long, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                    st_cur_all = add_stat(mut st_cur_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                    st_cur_long = add_stat(mut st_cur_long, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                } else if r.st_status == "ALREADY_TRENDING" {
-                    st_cur_only_all = add_stat(mut st_cur_only_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                    st_cur_only_long = add_stat(mut st_cur_only_long, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                    st_cur_all = add_stat(mut st_cur_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                    st_cur_long = add_stat(mut st_cur_long, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                } else {
-                    st_opp_all = add_stat(mut st_opp_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                }
+            if r.base_ok {
+                qualified.push(idx)
             }
         }
 
         for li in 0..top_l {
-            let r = all_rows[losers[li]]
-            let rank = li + 1
+            let idx = losers[li]
+            all_rows[idx].rank = li + 1
+            let r = all_rows[idx]
+            let rank = r.rank
             total_scan_rows += 1
             scan_csv.push("$dstr,LOSER,$rank,${r.symbol},${fmt2(r.prev_close)},${fmt2(r.close_0945)},${fmt2(r.pct_chg)},${fmt2(r.rvol)},${r.pivot_zone},${bool_str(r.pivot_ok)},${fmt2(r.ema10)},${bool_str(r.ema10_ok)},${r.st_dir_0945},${r.st_status},${bool_str(r.base_ok)},${fmt_hhmm(r.exit_hhmm)},${fmt2(r.exit_price)},${r.exit_reason},${fmt3(r.gross_ret_pct)},${fmt3(r.net_ret_pct)},${fmt2(r.mfe_pct)},${fmt2(r.mae_pct)}\n")
+            if r.base_ok {
+                qualified.push(idx)
+            }
+        }
 
-            if r.base_ok && day_taken < 10 {
-                day_taken += 1
-                total_trades += 1
-                trades_csv.push("$dstr,${r.symbol},SHORT,${r.st_status},$rank,${fmt2(r.pct_chg)},${fmt2(r.rvol)},${r.pivot_zone},${fmt2(r.ema10)},09:45,${fmt2(r.entry_price)},${fmt_hhmm(r.exit_hhmm)},${fmt2(r.exit_price)},${r.exit_reason},${fmt3(r.gross_ret_pct)},${fmt3(r.net_ret_pct)},${fmt2(r.mfe_pct)},${fmt2(r.mae_pct)}\n")
-                st_base_all = add_stat(mut st_base_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
+        // Unbiased daily cap: rank combined qualifying G/L by |pct_chg| descending
+        qualified.sort_by { a, b => cmp_f64_desc(fabs(all_rows[a].pct_chg), fabs(all_rows[b].pct_chg)) }
+        let take_n = if qualified.len() > 10 { 10 } else { qualified.len() }
+
+        for qi in 0..take_n {
+            let r = all_rows[qualified[qi]]
+            let is_long = r.side == "GAINER"
+            let dir_s = if is_long { "LONG" } else { "SHORT" }
+            total_trades += 1
+            trades_csv.push("$dstr,${r.symbol},$dir_s,${r.st_status},${r.rank},${fmt2(r.pct_chg)},${fmt2(r.rvol)},${r.pivot_zone},${fmt2(r.ema10)},09:45,${fmt2(r.entry_price)},${fmt_hhmm(r.exit_hhmm)},${fmt2(r.exit_price)},${r.exit_reason},${fmt3(r.gross_ret_pct)},${fmt3(r.net_ret_pct)},${fmt2(r.mfe_pct)},${fmt2(r.mae_pct)}\n")
+            st_base_all = add_stat(mut st_base_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
+            if is_long {
+                st_base_long = add_stat(mut st_base_long, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
+            } else {
                 st_base_short = add_stat(mut st_base_short, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                if r.st_status == "NEW_FLIP" {
-                    st_new_all = add_stat(mut st_new_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                    st_new_short = add_stat(mut st_new_short, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                    st_cur_all = add_stat(mut st_cur_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                    st_cur_short = add_stat(mut st_cur_short, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                } else if r.st_status == "ALREADY_TRENDING" {
-                    st_cur_only_all = add_stat(mut st_cur_only_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                    st_cur_only_short = add_stat(mut st_cur_only_short, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                    st_cur_all = add_stat(mut st_cur_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
-                    st_cur_short = add_stat(mut st_cur_short, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
+            }
+            if r.st_status == "NEW_FLIP" {
+                st_new_all = add_stat(mut st_new_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
+                st_cur_all = add_stat(mut st_cur_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
+                if is_long {
+                    st_new_long = add_stat(mut st_new_long, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
+                    st_cur_long = add_stat(mut st_cur_long, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
                 } else {
-                    st_opp_all = add_stat(mut st_opp_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
+                    st_new_short = add_stat(mut st_new_short, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
+                    st_cur_short = add_stat(mut st_cur_short, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
                 }
+            } else if r.st_status == "ALREADY_TRENDING" {
+                st_cur_only_all = add_stat(mut st_cur_only_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
+                st_cur_all = add_stat(mut st_cur_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
+                if is_long {
+                    st_cur_only_long = add_stat(mut st_cur_only_long, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
+                    st_cur_long = add_stat(mut st_cur_long, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
+                } else {
+                    st_cur_only_short = add_stat(mut st_cur_only_short, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
+                    st_cur_short = add_stat(mut st_cur_short, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
+                }
+            } else {
+                st_opp_all = add_stat(mut st_opp_all, r.gross_ret_pct, r.net_ret_pct, r.mfe_pct, r.mae_pct)
             }
         }
     }
