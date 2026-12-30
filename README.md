@@ -52,3 +52,10 @@ Generated CSV reports in `reports/`:
 - `reports/supertrend_backtest_trades.csv` — Full 250-trade backtest log
 - `reports/supertrend_latest_50_trades.csv` — Latest 50 trades CSV
 
+### 3-Month Max-Return / Min-Loss Optimizer (`blood_optimizer/`)
+See [blood_optimizer/README.md](blood_optimizer/README.md) for the 963-combination parameter sweep over **65 trading days** (`2026-09-23` to `2026-12-29`):
+- `reports/backtest_3m_grid_summary.csv` — All 963 valid combinations ranked by Return/MaxDD
+- `reports/backtest_3m_best_trades.csv` — Full 89 trades of the winning strategy
+- `reports/backtest_3m_best_latest_50_trades.csv` — Latest 50 trades CSV
+- `reports/backtest_3m_top_stocks.csv` — Per-stock performance leaderboard
+

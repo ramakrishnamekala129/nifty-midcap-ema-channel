@@ -1,0 +1,5 @@
+Package {
+    name: "blood_optimizer"
+    version: "0.1.0"
+    entry: "blood_optimizer.main"
+}
