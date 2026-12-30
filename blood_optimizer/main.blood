@@ -200,11 +200,23 @@ pub fn side_mode_name(m: u64) -> str {
     }
 }
 
-pub fn pv_mode_name(m: u64) -> str {
-    match m {
-        1 => "R1_R2",
-        2 => "R2_PLUS",
-        _ => "R1_PLUS",
+pub fn pv_mode_name(m: u64, side_mode: u64) -> str {
+    match side_mode {
+        1 => match m {
+            1 => "S1_S2",
+            2 => "S2_PLUS",
+            _ => "S1_PLUS",
+        },
+        2 => match m {
+            1 => "R1_R2",
+            2 => "R2_PLUS",
+            _ => "R1_PLUS",
+        },
+        _ => match m {
+            1 => "R1_R2/S1_S2",
+            2 => "R2/S2_PLUS",
+            _ => "R1/S1_PLUS",
+        },
     }
 }
 
@@ -810,7 +822,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
     let show_n = if results.len() > 100 { 100 } else { results.len() }
     for i in 0..results.len() {
         let g = results[i]
-        grid_csv.push("${i + 1},${st_mode_name(g.st_mode)},${side_mode_name(g.side_mode)},${pv_mode_name(g.pv_mode)},${fmt2(g.rvol_min)},${exit_mode_name(g.exit_mode)},${g.trades},${fmt2(g.win_rate)},${fmt3(g.avg_gross)},${fmt3(g.avg_net)},${fmt2(g.sum_net)},${fmt2(g.pf)},${fmt2(g.max_dd)},${fmt2(g.ret_dd)},${fmt2(g.worst_trade)},${fmt2(g.best_trade)},${fmt2(g.avg_mfe)},${fmt2(g.avg_mae)}\n")
+        grid_csv.push("${i + 1},${st_mode_name(g.st_mode)},${side_mode_name(g.side_mode)},${pv_mode_name(g.pv_mode, g.side_mode)},${fmt2(g.rvol_min)},${exit_mode_name(g.exit_mode)},${g.trades},${fmt2(g.win_rate)},${fmt3(g.avg_gross)},${fmt3(g.avg_net)},${fmt2(g.sum_net)},${fmt2(g.pf)},${fmt2(g.max_dd)},${fmt2(g.ret_dd)},${fmt2(g.worst_trade)},${fmt2(g.best_trade)},${fmt2(g.avg_mfe)},${fmt2(g.avg_mae)}\n")
     }
 
     // Export trades + per-stock leaderboard for the #1 winning config (preferring >=50 trades for Rule 6!)
@@ -891,10 +903,10 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
     let topk = if results.len() > 10 { 10 } else { results.len() }
     for i in 0..topk {
         let g = results[i]
-        std.sys.Stdio.write_out("${i + 1},${st_mode_name(g.st_mode)},${side_mode_name(g.side_mode)},${pv_mode_name(g.pv_mode)},${fmt2(g.rvol_min)},${exit_mode_name(g.exit_mode)},${g.trades},${fmt2(g.win_rate)},${fmt2(g.sum_net)},${fmt2(g.pf)},${fmt2(g.max_dd)},${fmt2(g.ret_dd)},${fmt2(g.worst_trade)}\n")?
+        std.sys.Stdio.write_out("${i + 1},${st_mode_name(g.st_mode)},${side_mode_name(g.side_mode)},${pv_mode_name(g.pv_mode, g.side_mode)},${fmt2(g.rvol_min)},${exit_mode_name(g.exit_mode)},${g.trades},${fmt2(g.win_rate)},${fmt2(g.sum_net)},${fmt2(g.pf)},${fmt2(g.max_dd)},${fmt2(g.ret_dd)},${fmt2(g.worst_trade)}\n")?
     }
     std.sys.Stdio.write_out("\n=== SELECTED BEST STRATEGY (>=50 trades for Rule 6) ===\n")?
-    std.sys.Stdio.write_out("Config #${best_idx + 1}: ${st_mode_name(w.st_mode)} | ${side_mode_name(w.side_mode)} | ${pv_mode_name(w.pv_mode)} | RVol>${fmt2(w.rvol_min)} | ${exit_mode_name(w.exit_mode)}\n")?
+    std.sys.Stdio.write_out("Config #${best_idx + 1}: ${st_mode_name(w.st_mode)} | ${side_mode_name(w.side_mode)} | ${pv_mode_name(w.pv_mode, w.side_mode)} | RVol>${fmt2(w.rvol_min)} | ${exit_mode_name(w.exit_mode)}\n")?
     std.sys.Stdio.write_out("Trades=$bt_count | WinRate=${fmt2(w.win_rate)}% | SumNet=${fmt2(w.sum_net)}% | PF=${fmt2(w.pf)} | MaxDD=${fmt2(w.max_dd)}% | Ret/DD=${fmt2(w.ret_dd)} | Worst=${fmt2(w.worst_trade)}% | Best=${fmt2(w.best_trade)}%\n")?
     std.sys.Stdio.write_out("\n=== TOP 10 STOCKS (Winning Strategy) ===\n")?
     let sk = if stock_list.len() > 10 { 10 } else { stock_list.len() }

@@ -29,8 +29,8 @@ cd ..
 
 - **Best Risk-Adjusted (`Ret/DD = 5.09`)**: `ANY | LONG_ONLY | R1_R2 | RVol > 3.0 | EMA10_TRAIL` — `89` trades, `37.08%` win rate, **`+34.45%` net**, PF **`1.84`**, MaxDD **`6.77%`**, worst trade **`-1.06%`**, best trade **`+9.86%`**.
 - **Highest Total Return**: `ALREADY_TRENDING | LONG_ONLY | R1_PLUS | RVol > 2.0 | SL1.0_TP3.0` — `185` trades, **`+49.02%` net**, PF `1.46`, MaxDD `11.55%`, Ret/DD `4.24`.
-- **Lowest Drawdown**: `ALREADY_TRENDING | BOTH | R1_R2 | RVol > 3.0 | SL0.8_TP2.0` — `50` trades, `+16.88%` net, PF `1.75`, **MaxDD `3.63%`**, worst trade **`-0.86%`**.
-- **Best Short-Only**: `NEW_FLIP | SHORT_ONLY | R2_PLUS | RVol > 3.0 | ST_ONLY` — `38` trades, `44.74%` win rate, `+24.07%` net, **PF `2.05`**, MaxDD `4.97%`.
+- **Lowest Drawdown**: `ALREADY_TRENDING | BOTH | R1_R2/S1_S2 | RVol > 3.0 | SL0.8_TP2.0` — `50` trades, `+16.88%` net, PF `1.75`, **MaxDD `3.63%`**, worst trade **`-0.86%`**.
+- **Best Short-Only**: `NEW_FLIP | SHORT_ONLY | S2_PLUS | RVol > 3.0 | ST_ONLY` — `38` trades, `44.74%` win rate, `+24.07%` net, **PF `2.05`**, MaxDD `4.97%`.
 
 ## Outputs (`reports/`)
 
