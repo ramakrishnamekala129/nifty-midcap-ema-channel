@@ -1,0 +1,57 @@
+# Best Verified Results Summary
+
+All results below were generated natively in **Blood (`v0.0.28`, pure `std`)** using real **Upstox V3 `5m` / `1H` / `1D` OHLCV** data on **Nifty 500** stocks filtered to **₹300–₹3,000** (`304` stocks), with:
+- Unbiased `|pct_chg|` daily ordering across combined Top-10 Gainers & Top-10 Losers before the daily position cap (max `10` concurrent positions/day)
+- Zero lookahead (`RVol(20)` uses prior 20 days; `1D` ADX uses prior trading day; `1H` ADX uses prior day's last completed `1H` bar)
+- Gap-aware conservative stop-loss fills (`min(sl_price, bar.open)` long / `max(sl_price, bar.open)` short)
+- `0.06%` round-trip intraday cost model (plus realistic ₹20/order + 0.03% fee sensitivity below)
+
+---
+
+## 1. Real-Money Winner for ₹50,000 Capital @ 5× Margin (`5 Slots × ₹50,000`)
+
+Over **250 trading days** (`2025-12-23` to `2026-12-29`), using realistic Indian discount-broker intraday fees (`₹40 RT + 0.03%` taxes ≈ `₹55/trade` at ₹50,000 size):
+
+| Strategy *(all `BOTH`, `R1_R2/S1_S2`, `RVol > 3.0`, `1.0%` SL)* | Trades | WR | PF | Gross P&L | Net (`0.06%`) | Real Fees | **Real Take-Home Net** | Max DD (`5×`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`SL1.0_ST` + `SECTOR_1H_ADX > 25`** *(Best Real-Money Net)* | **280** | 36.07% | **1.37** | `+₹37,975` | `+₹29,575` (`+59.2%`) | `₹15,400` | **`+₹22,575` (`+45.1%`)** | **`₹8,000` (`16.0%`)** |
+| **`SL1.0_ST` + `SECTOR_1D_ADX > 25 + DI`** *(Highest PF / Lowest DD)* | **77** | **41.56%** | **1.75** | `+₹18,015` | `+₹15,705` (`+31.4%`) | **`₹4,235`** | **`+₹13,780` (`+27.6%`)** | **`₹4,800` (`9.6%`)** |
+| Highest Profit Hybrid *(paper-trade first)* | 453 | 34.66% | 1.27 | `+₹45,474` | `+₹31,884` (`+63.8%`) | `₹24,915` | `+₹20,559` (`+41.1%`) | `₹11,177` (`22.4%`) |
+| Highest Profit Single Rule (`CURRENT_ALL` · `SL1.0_ST`) | 465 | 33.55% | 1.21 | `+₹44,310` | `+₹30,360` (`+60.7%`) | `₹25,575` | `+₹18,735` (`+37.5%`) | `₹11,050` (`22.1%`) |
+
+> **Important**: Running **10 slots × ₹25,000** with a ₹20/order broker erodes **95–99%** of the raw 450+ trade strategies (`+₹68` and `+₹1,219` net after `₹21.5k–₹22k` fees). Use **5 slots × ₹50,000** (only `2/201` active days in the Hybrid test exceeded 5 signals).
+
+---
+
+## 2. Full 1-Year Backtest (`2025-12-23` to `2026-12-29`, 250 Days)
+
+Source: [wf_1y_grid_full.csv](wf_1y_grid_full.csv) & [wf_1y_is_oos_split.csv](wf_1y_is_oos_split.csv)
+
+- **Most Robust Single Rule**: `ANY | BOTH | R1_R2/S1_S2 | RVol > 3.00 | EMA10_TRAIL` — `473` trades · `36.36%` WR · `+35.72%` sum (`+3.57%` 10-slot) · PF `1.16` · DD `1.30%` · Ret/DD **`2.76`** · Worst `-1.06%`.
+- **Highest Profit Single Rule**: `CURRENT_ALL | BOTH | R1_R2/S1_S2 | RVol > 3.00 | SL1.0_ST` — `465` trades · `33.55%` WR · **`+60.72%` sum (`+6.07%` 10-slot)** · PF `1.21` · DD `2.21%` · Ret/DD `2.74` · Worst `-1.06%`.
+- **Best 70/30 OOS Survivor (from IS Top 10)**: `NEW_FLIP | BOTH | R1_R2/S1_S2 | RVol > 3.00 | EMA10_TRAIL` — IS `+11.94%` (PF `1.15`) → OOS **`+14.44%` (PF `1.36`)**, worst `-1.06%`.
+- **Fixed Hybrid Playbook** (`LONG R1_R2 RVol>3.0 EMA10_TRAIL` + `SHORT S2_PLUS RVol>3.0 NEW_FLIP SL1.0_ST`): `453` trades · **`+63.77%` sum (`+6.38%` 10-slot)** · PF `1.27` · DD `2.24%` · Ret/DD **`2.85`** *(IS `+8.16%`, OOS `+55.61%` — note recent 3m overlap with discovery window)*.
+- **Rolling Walk-Forward (`Train=60d, Test=20d, Step=20d`)**: `9` folds (`2` positive), `255` stitched OOS trades, `-44.16%` sum (`-4.42%` 10-slot), PF `0.75` — proving **never** to re-optimize into `LONG_ONLY` / `SHORT_ONLY` every 60 days.
+
+---
+
+## 3. 1-Year ADX(14) Ablation Findings
+
+Source: [adx_1y_ablation.csv](adx_1y_ablation.csv)
+
+- **Improves Strongly**:
+  - `SECTOR_1H_ADX > 25`: keeps **95–97%** of full-year profit while cutting ~40% of trades (`SL1.0_ST`: PF `1.21 → 1.37`, DD `2.21% → 1.60%`, Ret/DD **`2.74 → 3.70`**).
+  - `NIFTY_1D_ADX > 25`: on `EMA10_TRAIL`, **98% of the entire year's profit (`+35.03%` of `+35.72%`, PF `1.43`)** occurred when Nifty `1D` ADX > 25 (vs `+0.70%`, PF `1.01` when ≤ 25).
+  - `SECTOR_1D_ADX > 25 + DI`: highest quality (`SL1.0_ST`: PF **`1.75`**, WR **`41.56%`**, 10-slot DD **`0.96%`**).
+- **Decreases / Hurts**:
+  - `STOCK_5M_ADX > 25`, `NIFTY_1H_ADX > 25`, and requiring `+DI / -DI` alignment on Nifty (`1D`/`1H`) or `SECTOR_1H`.
+
+---
+
+## 4. Short-Horizon Reference Studies
+
+- **30-Day Scanner (`2026-11-16` to `2026-12-29`)** — [supertrend_comparison.csv](supertrend_comparison.csv):
+  - `ALREADY_TRENDING` ALL: `126` trades · `40.48%` WR · `+3.19%` net · PF `1.03` (beats `NEW_FLIP` ALL: `-12.24%`, PF `0.88`).
+- **3-Month Optimizer (`2026-09-23` to `2026-12-29`, 65 days)** — [backtest_3m_grid_summary.csv](backtest_3m_grid_summary.csv):
+  - Best Ret/DD (`5.09`): `ANY | LONG_ONLY | R1_R2 | RVol > 3.00 | EMA10_TRAIL` — `89` trades · `+34.45%` sum (`+3.45%` 10-slot) · PF `1.84` · 10-slot DD `0.68%` · Worst `-1.06%`.
+  - Best Short-Only: `NEW_FLIP | SHORT_ONLY | S2_PLUS | RVol > 3.00 | ST_ONLY` — `38` trades · `+24.07%` sum (`+2.41%` 10-slot) · PF `2.05`.

@@ -10,3 +10,4 @@ This file defines mandatory rules for working in this repository. All agents and
 6. **Backtest Deliverables**: Whenever the user asks for a backtest, always provide a **CSV file containing at least the latest 50 trades**.
 7. **Documentation**: Maintain accurate, up-to-date **documentation across the codebase** alongside code changes.
 8. **Auto-Commit**: Automatically commit changes to git whenever changes occur (never commit secrets or tokens).
+9. **Best Results to Docs & GitHub**: Always record the best backtest/study results in documentation (e.g., `reports/BEST_RESULTS.md` and `README.md`), commit them to git, and push them to GitHub (`origin`).

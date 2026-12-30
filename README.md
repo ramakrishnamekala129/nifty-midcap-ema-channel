@@ -46,6 +46,8 @@ Per [AGENTS.md](AGENTS.md), new development uses **Blood** (`v0.0.28`, pure `std
 
 See [blood_scanner/README.md](blood_scanner/README.md) for methodology, build instructions, and signal definitions.
 
+**Latest Verified Best Results**: [reports/BEST_RESULTS.md](reports/BEST_RESULTS.md) (1-year, 70/30 OOS, Walk-Forward, ADX(14) ablation, and ₹50,000 @ 5× margin plan).
+
 Generated CSV reports in `reports/`:
 - `reports/daily_top10_scan_30d.csv` — Day-by-day Top 10 gainers & losers (600 rows across 30 trading days)
 - `reports/supertrend_comparison.csv` — `NEW_FLIP` vs `ALREADY_TRENDING` vs `CURRENT_ALL` Supertrend comparison
