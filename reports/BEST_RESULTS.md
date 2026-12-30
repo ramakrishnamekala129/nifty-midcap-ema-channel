@@ -55,3 +55,19 @@ Source: [adx_1y_ablation.csv](adx_1y_ablation.csv)
 - **3-Month Optimizer (`2026-09-23` to `2026-12-29`, 65 days)** — [backtest_3m_grid_summary.csv](backtest_3m_grid_summary.csv):
   - Best Ret/DD (`5.09`): `ANY | LONG_ONLY | R1_R2 | RVol > 3.00 | EMA10_TRAIL` — `89` trades · `+34.45%` sum (`+3.45%` 10-slot) · PF `1.84` · 10-slot DD `0.68%` · Worst `-1.06%`.
   - Best Short-Only: `NEW_FLIP | SHORT_ONLY | S2_PLUS | RVol > 3.00 | ST_ONLY` — `38` trades · `+24.07%` sum (`+2.41%` 10-slot) · PF `2.05`.
+
+---
+
+## 5. Positive-Days Optimizer (Rule 11 — Maximize Green Days)
+
+Source: [posdays_1y_grid.csv](posdays_1y_grid.csv) (`1,620` combos, `136` qualifying with `PF >= 1.15`, `trades >= 50`, `active_days >= 40`)
+
+| Rank | Strategy | Trades | WR % | Sum Net % | PF | 10-Slot DD % | Pos | Neg | No-Tr | **% Green** | Win/Loss Streak | OOS % Green / PF |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| **1** | `SECTOR_1D>25_DI \| SHORT_ONLY \| S1_PLUS \| RVol>3.0 \| SL1.5_BE0.6_TP2.0` | 73 | **78.08%** | +20.29% | **2.08** | **0.43%** | 36 | 10 | 204 | **78.26%** | **15 / 2** | **86.96%** / 2.22 |
+| **2** | `SECTOR_1D>25_DI \| BOTH \| R1_R2/S1_S2 \| RVol>3.0 \| SL1.5_BE0.6_TP2.0` | 80 | 75.00% | +20.67% | 1.86 | 0.60% | 43 | 16 | 191 | **72.88%** | 13 / 2 | 77.14% / 2.16 |
+| **6** | `SECTOR_1D>25_DI \| BOTH \| R1/S1_PLUS \| RVol>3.0 \| SL1.5_BE0.6_TP2.0` *(Most green days)* | 239 | 69.46% | +20.85% | 1.23 | 1.73% | **77** | 33 | 140 | **70.00%** | **16 / 3** | 72.41% / 1.37 |
+| **8** | `SECTOR_1D>25 \| SHORT_ONLY \| S1_S2 \| RVol>3.0 \| SL2.0_TP1.0` *(No BE)* | 64 | 70.31% | +12.87% | 1.53 | 0.56% | 36 | 16 | 198 | **69.23%** | 6 / 2 | 71.43% / 1.22 |
+| **14** | `SECTOR_1D>25 \| SHORT_ONLY \| S1_S2 \| RVol>3.0 \| SL2.0_TP1.5` *(No BE, top net)* | 64 | 65.63% | **+21.80%** | 1.78 | 0.52% | 35 | 17 | 198 | **67.31%** | 6 / 4 | 71.43% / 1.52 |
+
+- **Real-fee audit (`₹55/trade` @ 5× `₹50,000`) on Rank #1**: `BE_SL` (`n=37`, `+0.077%` avg gross) becomes a tiny scratch after `₹55` fees → **Real Net: `+₹8,321` (`+16.6%`)**, `22` pos / `24` neg days (`47.83%`). For flat ₹20/order brokers, use `SL2.0_TP1.5` (`+1.5%` TP, no BE scratches) or raise the BE lock cushion to `+0.20%`.

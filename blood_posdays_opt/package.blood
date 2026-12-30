@@ -1,0 +1,5 @@
+Package {
+    name: "blood_posdays_opt"
+    version: "0.1.0"
+    entry: "blood_posdays_opt.main"
+}

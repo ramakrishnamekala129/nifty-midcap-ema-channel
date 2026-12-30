@@ -73,3 +73,8 @@ See [blood_walkforward/README.md](blood_walkforward/README.md) for the **250-tra
 See [blood_adx_study/README.md](blood_adx_study/README.md) comparing Stock vs Nifty 50 vs 15 NSE Sector Indices across `5m`, `1H`, and `1D`:
 - `reports/adx_1y_ablation.csv` — Full 20-filter ablation table across both baselines
 
+### 1-Year Positive-Days Optimizer (`blood_posdays_opt/`)
+See [blood_posdays_opt/README.md](blood_posdays_opt/README.md) for the Rule 11 optimizer maximizing `% positive days`:
+- `reports/posdays_1y_grid.csv` — All 136 qualifying strategies ranked by `% positive days`
+- `reports/posdays_1y_best_trades.csv` / `reports/posdays_1y_best_latest_50_trades.csv` — Full **73 trades** (+ latest **50**) of Rank #1
+
