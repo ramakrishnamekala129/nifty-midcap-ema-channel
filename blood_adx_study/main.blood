@@ -692,14 +692,14 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
 
     std.sys.Stdio.write_out("Loaded $loaded stocks | Window: ${all_dates[start_di]} to ${all_dates[total_days - 1]} (${total_days - start_di} days) | Qualified pool: ${top_idx.len()}\n\n")?
 
-    let out_csv = "baseline,filter,trades,wr_pct,avg_net_pct,sum_net_pct,port_net_pct,pf,port_dd_pct,ret_dd,delta_pf,delta_sum_net,verdict\n"
+    let out_csv = "baseline,filter,trades,wr_pct,avg_net_pct,sum_net_pct,port_net_pct,pf,port_dd_pct,ret_dd,delta_pf,delta_sum_net,pos_days,neg_days,no_trade_days,pos_day_pct,best_day_sum_pct,worst_day_sum_pct,max_win_streak,max_loss_streak,verdict\n"
 
     for base_id in 0..2 {
         let base_name = if base_id == 0 { "EMA10_TRAIL" } else { "SL1.0_ST" }
         let base_pf = 0.0
         let base_sum = 0.0
         std.sys.Stdio.write_out("=== BASELINE: $base_name (BOTH | R1_R2/S1_S2 | RVol>3.0) ===\n")?
-        std.sys.Stdio.write_out("filter,trades,wr_pct,avg_net,sum_net,port_net,pf,port_dd,ret_dd,verdict\n")?
+        std.sys.Stdio.write_out("filter,trades,wr_pct,sum_net,pf,pos_days,neg_days,no_trade_days,pos_day_pct,best_day,worst_day,win_strk,loss_strk,verdict\n")?
 
         for fid in 0..20 {
             let trades: u64 = 0
@@ -712,6 +712,9 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
             let max_dd = 0.0
             let cur_d: u64 = 9999999
             let taken: u64 = 0
+            let bt_days = total_days - start_di
+            let day_pnl: Vec<f64> = Vec.filled(bt_days, 0.0)
+            let day_cnt: Vec<u64> = Vec.filled(bt_days, 0)
 
             for ti in 0..top_idx.len() {
                 let c = all_cands[top_idx[ti]]
@@ -722,6 +725,9 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
                 let net = if base_id == 0 { c.ex_ema.net_pct } else { c.ex_slst.net_pct }
                 taken += 1
                 trades += 1
+                let rel_d = c.day_ord - start_di
+                day_pnl[rel_d] += net
+                day_cnt[rel_d] += 1
                 if net > 0.0 { wins += 1; sum_pos += net } else { sum_neg += -net }
                 sum_net += net
                 eq += net
@@ -729,6 +735,39 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
                 let dd = peak - eq
                 if dd > max_dd { max_dd = dd }
             }
+
+            let pos_days: u64 = 0
+            let neg_days: u64 = 0
+            let no_trade_days: u64 = 0
+            let best_day = -999.0
+            let worst_day = 999.0
+            let cur_ws: u64 = 0
+            let cur_ls: u64 = 0
+            let max_ws: u64 = 0
+            let max_ls: u64 = 0
+            for rd in 0..bt_days {
+                if day_cnt[rd] == 0 {
+                    no_trade_days += 1
+                    continue
+                }
+                let dp = day_pnl[rd]
+                if dp > best_day { best_day = dp }
+                if dp < worst_day { worst_day = dp }
+                if dp > 0.0 {
+                    pos_days += 1
+                    cur_ws += 1
+                    cur_ls = 0
+                    if cur_ws > max_ws { max_ws = cur_ws }
+                } else {
+                    neg_days += 1
+                    cur_ls += 1
+                    cur_ws = 0
+                    if cur_ls > max_ls { max_ls = cur_ls }
+                }
+            }
+            if pos_days + neg_days == 0 { best_day = 0.0; worst_day = 0.0 }
+            let active_days = pos_days + neg_days
+            let pos_day_pct = if active_days > 0 { (pos_days.to_f64() / active_days.to_f64()) * 100.0 } else { 0.0 }
 
             let wr = if trades > 0 { (wins.to_f64() / trades.to_f64()) * 100.0 } else { 0.0 }
             let avg = if trades > 0 { sum_net / trades.to_f64() } else { 0.0 }
@@ -747,8 +786,8 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
                 "NEUTRAL"
             }
             let fn_s = filter_name(fid)
-            out_csv.push("$base_name,$fn_s,$trades,${fmt2(wr)},${fmt3(avg)},${fmt2(sum_net)},${fmt2(sum_net / 10.0)},${fmt2(pf)},${fmt2(max_dd / 10.0)},${fmt2(rdd)},${fmt2(dpf)},${fmt2(dsum)},$verdict\n")
-            std.sys.Stdio.write_out("$fn_s,$trades,${fmt2(wr)},${fmt3(avg)},${fmt2(sum_net)},${fmt2(sum_net / 10.0)},${fmt2(pf)},${fmt2(max_dd / 10.0)},${fmt2(rdd)},$verdict\n")?
+            out_csv.push("$base_name,$fn_s,$trades,${fmt2(wr)},${fmt3(avg)},${fmt2(sum_net)},${fmt2(sum_net / 10.0)},${fmt2(pf)},${fmt2(max_dd / 10.0)},${fmt2(rdd)},${fmt2(dpf)},${fmt2(dsum)},$pos_days,$neg_days,$no_trade_days,${fmt2(pos_day_pct)},${fmt2(best_day)},${fmt2(worst_day)},$max_ws,$max_ls,$verdict\n")
+            std.sys.Stdio.write_out("$fn_s,$trades,${fmt2(wr)},${fmt2(sum_net)},${fmt2(pf)},$pos_days,$neg_days,$no_trade_days,${fmt2(pos_day_pct)},${fmt2(best_day)},${fmt2(worst_day)},$max_ws,$max_ls,$verdict\n")?
         }
         std.sys.Stdio.write_out("\n")?
     }
