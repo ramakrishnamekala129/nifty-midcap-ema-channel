@@ -850,6 +850,43 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
     std.sys.Stdio.write_out("Trades=${w.trades} | WR=${fmt2(w.wr_pct)}% | SumNet=${fmt2(w.sum_net)}% | PortNet=${fmt2(w.port_net)}% | PF=${fmt2(w.pf)} | PortDD=${fmt2(w.port_dd)}% | Worst=${fmt2(w.worst)}%\n")?
     std.sys.Stdio.write_out("Days: Pos=${w.pos_days} | Neg=${w.neg_days} | NoTrade=${w.no_trade_days} | %Green=${fmt2(w.pos_day_pct)}% | WinStreak=${w.max_ws} | LossStreak=${w.max_ls}\n")?
     std.sys.Stdio.write_out("OOS (30%): SumNet=${fmt2(w.oos_sum)}% | PF=${fmt2(w.oos_pf)} | Pos=${w.oos_pos_days} | Neg=${w.oos_neg_days} | %Green=${fmt2(w.oos_pos_pct)}%\n")?
+
+    // Also export best OOS-verified RVol > 1.50 strategy trade log
+    let found_r15 = false
+    let r15_i: u64 = 0
+    for i in 0..results.len() {
+        if results[i].rvol_min < 1.51 && results[i].oos_sum > 0.0 && results[i].oos_pf >= 1.05 {
+            r15_i = i
+            found_r15 = true
+            break
+        }
+    }
+    if found_r15 {
+        let w15 = results[r15_i]
+        let t15_csv = "date,symbol,direction,rank,pct_chg_30m,rvol,pivot_zone,exit_mode,entry_time,entry_price,exit_time,exit_price,exit_reason,gross_ret_pct,net_ret_pct\n"
+        let cur_d15: u64 = 9999999
+        let taken15: u64 = 0
+        for ti in 0..top_idx.len() {
+            let r = all_rows[top_idx[ti]]
+            if r.day_ord != cur_d15 { cur_d15 = r.day_ord; taken15 = 0 }
+            if taken15 >= 10 { continue }
+            if w15.side_mode == 1 && r.is_long { continue }
+            if w15.side_mode == 2 && !r.is_long { continue }
+            if !pv_pass(w15.pv_mode, r.pv_zone) { continue }
+            if r.rvol <= w15.rvol_min { continue }
+            if !adx_pass(w15.adx_mode, r) { continue }
+            let ex = r.exits[w15.exit_mode]
+            taken15 += 1
+            let dir_s = if r.is_long { "LONG" } else { "SHORT" }
+            t15_csv.push("${r.date},${r.symbol},$dir_s,${r.rank},${fmt2(r.pct_chg)},${fmt2(r.rvol)},${pv_zone_str(r.is_long, r.pv_zone)},${exit_mode_name(w15.exit_mode)},09:45,${fmt2(r.entry_price)},${fmt_hhmm(ex.exit_hhmm)},${fmt2(ex.exit_price)},${reason_name(ex.reason)},${fmt3(ex.gross_pct)},${fmt3(ex.net_pct)}\n")
+        }
+        std.sys.write_text("reports/posdays_1y_rvol15_best_trades.csv", t15_csv)?
+        std.sys.Stdio.write_out("\n=== SELECTED BEST OOS-VERIFIED RVol>1.50 STRATEGY (Rank #${r15_i + 1}) ===\n")?
+        std.sys.Stdio.write_out("${adx_mode_name(w15.adx_mode)} | ${side_mode_name(w15.side_mode)} | ${pv_mode_name(w15.pv_mode, w15.side_mode)} | RVol>${fmt2(w15.rvol_min)} | ${exit_mode_name(w15.exit_mode)}\n")?
+        std.sys.Stdio.write_out("Trades=${w15.trades} | WR=${fmt2(w15.wr_pct)}% | SumNet=${fmt2(w15.sum_net)}% | PortNet=${fmt2(w15.port_net)}% | PF=${fmt2(w15.pf)} | PortDD=${fmt2(w15.port_dd)}% | Worst=${fmt2(w15.worst)}%\n")?
+        std.sys.Stdio.write_out("Days: Pos=${w15.pos_days} | Neg=${w15.neg_days} | NoTrade=${w15.no_trade_days} | %Green=${fmt2(w15.pos_day_pct)}% | WinStreak=${w15.max_ws} | LossStreak=${w15.max_ls}\n")?
+        std.sys.Stdio.write_out("OOS (30%): SumNet=${fmt2(w15.oos_sum)}% | PF=${fmt2(w15.oos_pf)} | Pos=${w15.oos_pos_days} | Neg=${w15.oos_neg_days} | %Green=${fmt2(w15.oos_pos_pct)}%\n")?
+    }
     std.sys.Stdio.write_out("Total qualifying strategies (PF>=1.15, trades>=50, active>=40): ${results.len()}\n")?
 }
 

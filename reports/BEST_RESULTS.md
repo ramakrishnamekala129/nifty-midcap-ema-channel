@@ -71,3 +71,10 @@ Source: [posdays_1y_grid.csv](posdays_1y_grid.csv) (`1,620` combos, `136` qualif
 | **14** | `SECTOR_1D>25 \| SHORT_ONLY \| S1_S2 \| RVol>3.0 \| SL2.0_TP1.5` *(No BE, top net)* | 64 | 65.63% | **+21.80%** | 1.78 | 0.52% | 35 | 17 | 198 | **67.31%** | 6 / 4 | 71.43% / 1.52 |
 
 - **Real-fee audit (`₹55/trade` @ 5× `₹50,000`) on Rank #1**: `BE_SL` (`n=37`, `+0.077%` avg gross) becomes a tiny scratch after `₹55` fees → **Real Net: `+₹8,321` (`+16.6%`)**, `22` pos / `24` neg days (`47.83%`). For flat ₹20/order brokers, use `SL2.0_TP1.5` (`+1.5%` TP, no BE scratches) or raise the BE lock cushion to `+0.20%`.
+
+### Top `RVol > 1.50` Strategies (1-Year, `250` Days)
+- **Rank #9 (Highest `% Green` at `RVol > 1.50`)**: `SECTOR_1D>25_DI | SHORT_ONLY | S1_PLUS | RVol>1.50 | SL1.5_BE0.6_TP2.0` — `149` trades · `72.48%` WR · `+12.73%` sum (`+1.27%` 10-slot) · PF `1.24` · DD `0.79%` · **`47` pos / `21` neg / `182` no-trade (`69.12%` green)** · Win/Loss streak **`8 / 3`** · OOS `+6.23%` / PF `1.19` / **`71.43%` green**.
+  - *Real-fee audit (`₹55/trade` @ 5× `₹50k`)*: Gross `+₹10,832` − Fees `₹8,195` = **`+₹2,637` (`+5.3%`)** (`31` pos / `37` neg, `45.59%` green).
+- **Rank #27 (Most Green Days at `RVol > 1.50` BE)**: `SECTOR_1D>25 | SHORT_ONLY | S1_S2 | RVol>1.50 | SL1.5_BE0.6_TP2.0` — `139` trades · `69.78%` WR · `+13.74%` sum · PF `1.26` · **`56` pos / `30` neg / `164` no-trade (`65.12%` green)** · OOS **`+13.77%` / PF `1.55` / `68.18%` green**.
+- **Rank #107 (Best Pure TP Profit at `RVol > 1.50`, No BE)**: `SECTOR_1D>25 | SHORT_ONLY | S1_S2 | RVol>1.50 | SL1.5_TP1.5` — `139` trades · `57.55%` WR · **`+22.09%` sum (`+2.21%` 10-slot)** · PF **`1.30`** · Ret/DD **`1.76`** · **`45` pos / `41` neg / `164` no-trade (`52.33%` green)** · OOS **`+11.37%` / PF `1.29` / `56.82%` green**.
+- Trade logs: [posdays_1y_rvol15_best_trades.csv](posdays_1y_rvol15_best_trades.csv) (`149` trades) & [posdays_1y_rvol15_best_latest_50_trades.csv](posdays_1y_rvol15_best_latest_50_trades.csv) (latest `50`).

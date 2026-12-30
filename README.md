@@ -77,4 +77,5 @@ See [blood_adx_study/README.md](blood_adx_study/README.md) comparing Stock vs Ni
 See [blood_posdays_opt/README.md](blood_posdays_opt/README.md) for the Rule 11 optimizer maximizing `% positive days`:
 - `reports/posdays_1y_grid.csv` — All 136 qualifying strategies ranked by `% positive days`
 - `reports/posdays_1y_best_trades.csv` / `reports/posdays_1y_best_latest_50_trades.csv` — Full **73 trades** (+ latest **50**) of Rank #1
+- `reports/posdays_1y_rvol15_best_trades.csv` / `reports/posdays_1y_rvol15_best_latest_50_trades.csv` — Full **149 trades** (+ latest **50**) of best `RVol > 1.50` strategy (Rank #9)
 
