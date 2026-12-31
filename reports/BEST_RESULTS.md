@@ -176,4 +176,27 @@ Tested all **4 game theory pillars** natively in Blood (`v0.0.28`) across **304 
 - **Monte Carlo 95th-pct DD (10-slot)**: `3.02%` (`0.06%`) / `3.68%` (`0.11%`).
 - Trade logs: [gt_best_trades.csv](gt_best_trades.csv) (`483` trades) & [gt_best_latest_50_trades.csv](gt_best_latest_50_trades.csv) (latest `50`).
 
+---
+
+## 10. 10-Year Multi-Day Portfolio Management Engine (`blood_multiday_pm/`)
+
+True mark-to-market **10-slot** portfolio backtest across **304 / 304 Nifty 500 stocks (`₹300–₹3,000`)** over **10 full calendar years (`2017-01-02` to `2026-12-30`, `2,477` days, `120` months, `642,145` Upstox V3 `1D` bars)**. Zero lookahead (`T+1` Open fills), gap-aware SL, max `2`/sector cap, `NIFTY_50 EMA(200)` regime throttle, realistic **`0.25%` RT** NSE delivery cost (+ **`0.375%` `1.5×` stress**). Source: [pm_10y_summary.csv](pm_10y_summary.csv), [pm_10y_yearly.csv](pm_10y_yearly.csv), [pm_10y_monthly.csv](pm_10y_monthly.csv).
+
+| Strategy | Trades | WR % | Total Ret (`0.25%`) | CAGR (`0.25%`) | **PF** | Max DD % | Sharpe | Avg Hold | Pos / Neg / Flat Days | % Green | `1.5×` Cost CAGR |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| *`NIFTY_50` Buy & Hold* | *1* | *100%* | *`+206.60%`* | *`11.82%`* | *—* | *`38.44%`* | *—* | *2,477d* | *—* | *—* | *`11.82%`* |
+| **`PM2_RS_MOM_126D`** *(Best CAGR & PF)* | **497** | 35.21% | **`+138.90%`** | **`9.07%`** | **`1.66`** | 32.67% | 0.61 | 25.2d | 935 / 820 / 721 | 53.28% | **`8.43%`** |
+| **`PM3_RS_MOM_63D_FAST`** | **598** | 32.44% | `+137.15%` | `8.99%` | **1.53** | 32.53% | 0.56 | 25.2d | 1,006 / 843 / 627 | 54.41% | `8.23%` |
+| `PM1_EMA13_CHANNEL` | 1,240 | 34.35% | `+111.74%` | `7.77%` | 1.27 | 37.99% | 0.51 | 16.2d | 1,218 / 1,019 / 239 | 54.45% | `6.20%` |
+| **`PM4_GT_SWING_REV`** *(8/10 Yrs Green!)* | 270 | **61.48%** | `+25.73%` | `2.31%` | **1.47** | **`4.87%`** | **`0.83`** | **3.6d** | 376 / 359 / 1,741 | 51.16% | `1.96%` |
+| `PM5_VCP_BREAKOUT` | 1,168 | 31.51% | `+20.79%` | `1.90%` | 1.11 | 39.95% | 0.20 | 14.8d | 1,134 / 1,027 / 315 | 52.48% | `0.50%` |
+
+### Key Highlights
+- **`PM4_GT_SWING_REV` (Game Theory Capitulation Reversal)**: **8 of 10 years positive** (`2017 +3.63%`, `2020 +3.05%`, `2021 +2.11%`, `2022 +2.59%`, `2023 +2.94%`, **`2024 +8.81%`**, `2025 +2.25%`, `2026 +0.30%`), **Max DD only `4.87%`**, highest Sharpe **`0.83`**, yet flat **70% of all days** — ideal for deploying idle cash alongside `PM2_RS_MOM_126D`.
+- **Rule 18 (`VALIDATION_RULES`) Audit on `PM2_RS_MOM_126D`**:
+  - **PASS**: `trades = 497 >= 300`, **`PF = 1.66 >= 1.50`**, **bootstrap 95% CI `[+0.640%, +4.957%]` (`ci_lo > 0`)**, `1.5×` cost stress (`0.375%` RT): **`+2.478%/tr`**, net positive after costs.
+  - **FAIL / CAVEAT**: Chronological 70/30 OOS (`2024-04` to `2026-12`, `n=150`): **`-0.895%/tr`, `PF 0.76`** (momentum struggled in 2024–2026); `ADANIENT` = `13.6%` of positive stock PnL; survivorship bias `WARN` (current Nifty 500 list over 10Y).
+- Trade logs: [pm_10y_best_trades.csv](pm_10y_best_trades.csv) (`497` trades) & [pm_10y_best_latest_50_trades.csv](pm_10y_best_latest_50_trades.csv) (latest `50`).
+
+
 

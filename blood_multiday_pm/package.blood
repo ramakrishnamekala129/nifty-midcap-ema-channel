@@ -1,0 +1,5 @@
+Package {
+    name: "blood_multiday_pm"
+    version: "0.1.0"
+    entry: "blood_multiday_pm.main"
+}

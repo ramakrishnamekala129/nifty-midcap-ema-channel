@@ -119,5 +119,13 @@ See [blood_game_theory/README.md](blood_game_theory/README.md) for the native Bl
 - `reports/gt_comparison.csv` — Side-by-side comparison of all 4 pillars vs crowd-following baseline (`304` stocks, `247` days)
 - `reports/gt_best_trades.csv` / `reports/gt_best_latest_50_trades.csv` — Full **483 trades** (+ latest **50**) of `GT2_PRISONER_FADE`
 
+### 10-Year Multi-Day Portfolio Management Engine (`blood_multiday_pm/`)
+See [blood_multiday_pm/README.md](blood_multiday_pm/README.md) for the mark-to-market **10-slot** Nifty 500 (`2017–2026`, `2,477` days, `120` months) portfolio backtest with sector caps, `NIFTY_50 EMA(200)` regime throttle, `T+1` Open fills, and `0.25%` RT delivery costs:
+- `reports/pm_10y_summary.csv` — Overall 10Y metrics + `1.5×` cost stress vs `NIFTY_50` Buy & Hold
+- `reports/pm_10y_yearly.csv` — Year-by-year (`2017–2026`) returns & DD
+- `reports/pm_10y_monthly.csv` — Complete **120-month (`2017-01` to `2026-12`)** breakdown
+- `reports/pm_10y_best_trades.csv` / `reports/pm_10y_best_latest_50_trades.csv` — Full **497 trades** (+ latest **50**) of `PM2_RS_MOM_126D`
+
+
 
 

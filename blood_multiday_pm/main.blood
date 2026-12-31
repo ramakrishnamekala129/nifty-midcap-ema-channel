@@ -1,0 +1,678 @@
+namespace blood_multiday_pm
+
+// ============================================================================
+// 10-Year Multi-Day Portfolio Management Engine (Blood v0.0.28, pure std)
+// ============================================================================
+// Simulates a TRUE mark-to-market 10-slot Nifty 500 equity portfolio over
+// 10 full calendar years (2017-01 to 2026-12) using Upstox V3 1D OHLCV:
+//   - Zero lookahead: signal at day t close -> execute at day t+1 open
+//   - Gap-aware conservative stop-loss fills: min(sl_price, next_day.open)
+//   - Realistic NSE delivery RT cost: 0.25% (plus 1.5x stress = 0.375% RT)
+//   - Sector concentration cap: max 2 open positions per NSE sector
+//   - Regime throttle: NIFTY_50 1D EMA(200)
+//   - Full 10Y summary, year-by-year, 120-month breakdown, latest-50 CSV
+
+@derive(Copy)
+pub struct Bar {
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    pub volume: f64,
+    pub ema10: f64,
+    pub ema13_h: f64,
+    pub ema13_l: f64,
+    pub ema21: f64,
+    pub ema50: f64,
+    pub ema200: f64,
+    pub atr14: f64,
+    pub vol20: f64,
+    pub ret5: f64,
+    pub rs63: f64,
+    pub rs126: f64,
+    pub rng10: f64,
+    pub rng30: f64,
+    pub hi10_prev: f64,
+    pub valid: bool,
+}
+
+pub struct StockData {
+    pub symbol: str,
+    pub sector: str,
+    pub bars: Vec<Bar>, // aligned to master calendar dates[0..T]
+}
+
+@derive(Copy)
+pub struct OpenPos {
+    pub si: u64,
+    pub entry_t: u64,
+    pub entry_p: f64,
+    pub shares: f64,      // notional weight allocated in equity units
+    pub stop_p: f64,
+    pub highest: f64,
+}
+
+pub struct TradeRec {
+    pub entry_date: str,
+    pub exit_date: str,
+    pub symbol: str,
+    pub sector: str,
+    pub hold_days: u64,
+    pub entry_p: f64,
+    pub exit_p: f64,
+    pub reason: str,
+    pub gross_pct: f64,
+    pub net_pct: f64,
+}
+
+pub struct SimOut {
+    pub eq_curve: Vec<f64>,
+    pub trades: Vec<TradeRec>,
+}
+
+pub fn fmax3(a: f64, b: f64, c: f64) -> f64 {
+    let m = if a > b { a } else { b }
+    if m > c { m } else { c }
+}
+
+pub fn fabs(x: f64) -> f64 { if x < 0.0 { -x } else { x } }
+pub fn fmt2(x: f64) -> str { std.text.fmt_f64_fixed(x, 2) }
+pub fn fmt3(x: f64) -> str { std.text.fmt_f64_fixed(x, 3) }
+
+pub fn sqrt_approx(x: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    let g = if x > 1.0 { x * 0.5 } else { 1.0 }
+    for _ in 0..16 { g = 0.5 * (g + x / g) }
+    g
+}
+
+// Fast exp(x) approximation not needed; use iterative pow? For CAGR over 10y, Blood std.num/math:
+pub fn cagr_pct(start_eq: f64, end_eq: f64, years: f64) -> f64 {
+    if start_eq <= 0.0 || end_eq <= 0.0 || years <= 0.0 { return 0.0 }
+    // (end/start)^(1/years) - 1 via std.math.pow if available, else ln/exp via Newton
+    let ratio = end_eq / start_eq
+    (pow_f64(ratio, 1.0 / years) - 1.0) * 100.0
+}
+
+pub fn ln_approx(x: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    // Range reduce to [0.5, 2.0]
+    let v = x
+    let k: i64 = 0
+    while v > 2.0 { v *= 0.5; k += 1 }
+    while v < 0.5 { v *= 2.0; k -= 1 }
+    let y = (v - 1.0) / (v + 1.0)
+    let y2 = y * y
+    let term = y
+    let sum = 0.0
+    for i in 0..12 {
+        sum += term / (2 * i + 1).to_f64()
+        term *= y2
+    }
+    2.0 * sum + k.to_f64() * 0.6931471805599453
+}
+
+pub fn exp_approx(x: f64) -> f64 {
+    let clamped = if x > 20.0 { 20.0 } else if x < -20.0 { -20.0 } else { x }
+    let term = 1.0
+    let sum = 1.0
+    for i in 1..28 {
+        term = term * clamped / i.to_f64()
+        sum += term
+    }
+    sum
+}
+
+pub fn pow_f64(base: f64, exp: f64) -> f64 {
+    if base <= 0.0 { return 0.0 }
+    exp_approx(exp * ln_approx(base))
+}
+
+pub fn industry_to_sector(ind: str) -> str {
+    if ind.contains("Automobile") { "NIFTY_AUTO" }
+    else if ind.contains("Financial") { "NIFTY_FIN_SERVICE" }
+    else if ind.contains("Information Technology") { "NIFTY_IT" }
+    else if ind.contains("Healthcare") { "NIFTY_HEALTHCARE" }
+    else if ind.contains("Fast Moving Consumer") { "NIFTY_FMCG" }
+    else if ind.contains("Metals") { "NIFTY_METAL" }
+    else if ind.contains("Oil Gas") { "NIFTY_OIL_AND_GAS" }
+    else if ind.contains("Power") { "NIFTY_ENERGY" }
+    else if ind.contains("Realty") { "NIFTY_REALTY" }
+    else if ind.contains("Media") { "NIFTY_MEDIA" }
+    else if ind.contains("Consumer Durables") { "NIFTY_CONSR_DURBL" }
+    else if ind.contains("Consumer Services") || ind.contains("Services") { "NIFTY_SERV_SECTOR" }
+    else if ind.contains("Chemicals") || ind.contains("Textiles") { "NIFTY_COMMODITIES" }
+    else if ind.contains("Capital Goods") || ind.contains("Construction") || ind.contains("Telecommunication") { "NIFTY_INFRA" }
+    else { "NIFTY_500" }
+}
+
+pub fn empty_bar() -> Bar {
+    Bar {
+        open: 0.0, high: 0.0, low: 0.0, close: 0.0, volume: 0.0,
+        ema10: 0.0, ema13_h: 0.0, ema13_l: 0.0, ema21: 0.0, ema50: 0.0, ema200: 0.0,
+        atr14: 0.0, vol20: 0.0, ret5: 0.0, rs63: -999.0, rs126: -999.0,
+        rng10: 0.0, rng30: 0.0, hi10_prev: 0.0, valid: false,
+    }
+}
+
+pub fn compute_features(mut bars: Vec<Bar>) {
+    let n = bars.len()
+    let a10 = 2.0 / 11.0; let a13 = 2.0 / 14.0; let a21 = 2.0 / 22.0
+    let a50 = 2.0 / 51.0; let a200 = 2.0 / 201.0
+    let e10 = 0.0; let eh13 = 0.0; let el13 = 0.0; let e21 = 0.0; let e50 = 0.0; let e200 = 0.0
+    let atr = 0.0; let prev_c = 0.0; let init = false
+    let valid_closes: Vec<f64> = Vec.with_capacity(n)
+    let valid_highs: Vec<f64> = Vec.with_capacity(n)
+    let valid_lows: Vec<f64> = Vec.with_capacity(n)
+    let valid_vols: Vec<f64> = Vec.with_capacity(n)
+    let valid_rets: Vec<f64> = Vec.with_capacity(n)
+
+    for i in 0..n {
+        if !bars[i].valid || bars[i].close <= 0.0 { continue }
+        let b = bars[i]
+        if !init {
+            e10 = b.close; eh13 = b.high; el13 = b.low; e21 = b.close; e50 = b.close; e200 = b.close
+            atr = b.high - b.low; prev_c = b.close; init = true
+        } else {
+            e10 = a10 * b.close + (1.0 - a10) * e10
+            eh13 = a13 * b.high + (1.0 - a13) * eh13
+            el13 = a13 * b.low + (1.0 - a13) * el13
+            e21 = a21 * b.close + (1.0 - a21) * e21
+            e50 = a50 * b.close + (1.0 - a50) * e50
+            e200 = a200 * b.close + (1.0 - a200) * e200
+            let tr = fmax3(b.high - b.low, fabs(b.high - prev_c), fabs(b.low - prev_c))
+            atr = (atr * 13.0 + tr) / 14.0
+        }
+        let r = if prev_c > 0.0 { (b.close - prev_c) / prev_c } else { 0.0 }
+        valid_closes.push(b.close); valid_highs.push(b.high); valid_lows.push(b.low)
+        valid_vols.push(b.volume); valid_rets.push(r)
+        let m = valid_closes.len()
+
+        let v20 = 0.0
+        if m >= 21 {
+            let s = 0.0
+            for k in (m - 21)..(m - 1) { s += valid_vols[k] }
+            v20 = s / 20.0
+        }
+        let ret5 = if m >= 6 && valid_closes[m - 6] > 0.0 { ((b.close - valid_closes[m - 6]) / valid_closes[m - 6]) * 100.0 } else { 0.0 }
+        let rs63 = -999.0
+        if m >= 64 && valid_closes[m - 64] > 0.0 {
+            let rtot = (b.close / valid_closes[m - 64]) - 1.0
+            let vs = 0.0
+            for k in (m - 63)..m { vs += valid_rets[k] * valid_rets[k] }
+            let sd = sqrt_approx(vs / 63.0)
+            rs63 = if sd > 0.001 { rtot / (sd * 15.8745) } else { 0.0 }
+        }
+        let rs126 = -999.0
+        if m >= 127 && valid_closes[m - 127] > 0.0 {
+            let rtot = (b.close / valid_closes[m - 127]) - 1.0
+            let vs = 0.0
+            for k in (m - 126)..m { vs += valid_rets[k] * valid_rets[k] }
+            let sd = sqrt_approx(vs / 126.0)
+            rs126 = if sd > 0.001 { rtot / (sd * 15.8745) } else { 0.0 }
+        }
+        let rng10 = 0.0; let hi10p = 0.0
+        if m >= 11 {
+            let h10 = valid_highs[m - 2]; let l10 = valid_lows[m - 2]
+            for k in (m - 11)..(m - 1) {
+                if valid_highs[k] > h10 { h10 = valid_highs[k] }
+                if valid_lows[k] < l10 { l10 = valid_lows[k] }
+            }
+            hi10p = h10
+            if b.close > 0.0 { rng10 = ((h10 - l10) / b.close) * 100.0 }
+        }
+        let rng30 = 0.0
+        if m >= 31 {
+            let h30 = valid_highs[m - 2]; let l30 = valid_lows[m - 2]
+            for k in (m - 31)..(m - 1) {
+                if valid_highs[k] > h30 { h30 = valid_highs[k] }
+                if valid_lows[k] < l30 { l30 = valid_lows[k] }
+            }
+            if b.close > 0.0 { rng30 = ((h30 - l30) / b.close) * 100.0 }
+        }
+
+        bars[i].ema10 = e10; bars[i].ema13_h = eh13; bars[i].ema13_l = el13
+        bars[i].ema21 = e21; bars[i].ema50 = e50; bars[i].ema200 = e200
+        bars[i].atr14 = atr; bars[i].vol20 = v20; bars[i].ret5 = ret5
+        bars[i].rs63 = rs63; bars[i].rs126 = rs126
+        bars[i].rng10 = rng10; bars[i].rng30 = rng30; bars[i].hi10_prev = hi10p
+        prev_c = b.close
+    }
+}
+
+pub fn count_sector(open_pos: [OpenPos], stocks: [StockData], sec: str) -> u64 {
+    let c: u64 = 0
+    for p in open_pos { if stocks[p.si].sector == sec { c += 1 } }
+    c
+}
+
+pub fn is_open(open_pos: [OpenPos], si: u64) -> bool {
+    for p in open_pos { if p.si == si { break true } } else { false }
+}
+
+// Portfolio simulator: mode 0=EMA13_CH, 1=RS126_ROT, 2=RS63_ROT, 3=GT_SWING_REV, 4=VCP_BO
+pub fn simulate_portfolio(
+    stocks: [StockData],
+    dates: [str],
+    nifty_bull: [bool],
+    start_t: u64,
+    mode: u64,
+    cost_rt_pct: f64,
+) -> SimOut {
+    let total_t = dates.len()
+    let eq_curve: Vec<f64> = Vec.with_capacity(total_t - start_t)
+    let trades: Vec<TradeRec> = Vec.new()
+    let open_pos: Vec<OpenPos> = Vec.new()
+    let cash = 100.0
+    let cost_leg = (cost_rt_pct * 0.5) / 100.0
+    let max_slots: u64 = 10
+    let max_per_sec: u64 = 2
+
+    // Pending orders generated at day t close to execute at day t+1 open
+    let pend_exit_idx: Vec<u64> = Vec.new()
+    let pend_exit_rsn: Vec<str> = Vec.new()
+    let pend_entry_si: Vec<u64> = Vec.new()
+    let pend_entry_sl_dist: Vec<f64> = Vec.new()
+
+    for t in start_t..total_t {
+        // 1. Execute pending exits at TODAY's OPEN (zero lookahead!)
+        if pend_exit_idx.len() > 0 {
+            let keep: Vec<OpenPos> = Vec.new()
+            for pi in 0..open_pos.len() {
+                let p = open_pos[pi]
+                let ex_rsn = ""
+                for ei in 0..pend_exit_idx.len() {
+                    if pend_exit_idx[ei] == p.si { ex_rsn = pend_exit_rsn[ei].clone(); break }
+                }
+                if !ex_rsn.is_empty() && stocks[p.si].bars[t].valid {
+                    let xp = stocks[p.si].bars[t].open
+                    let proceeds = p.shares * xp * (1.0 - cost_leg)
+                    cash += proceeds
+                    let gp = ((xp - p.entry_p) / p.entry_p) * 100.0
+                    trades.push(TradeRec {
+                        entry_date: dates[p.entry_t].clone(), exit_date: dates[t].clone(),
+                        symbol: stocks[p.si].symbol.clone(), sector: stocks[p.si].sector.clone(),
+                        hold_days: t - p.entry_t, entry_p: p.entry_p, exit_p: xp,
+                        reason: ex_rsn, gross_pct: gp, net_pct: gp - cost_rt_pct,
+                    })
+                } else { keep.push(p) }
+            }
+            open_pos = move keep
+            pend_exit_idx = Vec.new(); pend_exit_rsn = Vec.new()
+        }
+
+        // 2. Check intraday stop-loss / TP hits on open positions (gap-aware!)
+        let keep2: Vec<OpenPos> = Vec.new()
+        for pi in 0..open_pos.len() {
+            let p = open_pos[pi]
+            let b = stocks[p.si].bars[t]
+            if !b.valid { keep2.push(p); continue }
+            let hit = false; let xp = 0.0; let rsn = ""
+            if b.low <= p.stop_p {
+                xp = if b.open < p.stop_p { b.open } else { p.stop_p }
+                rsn = "SL"; hit = true
+            } else if mode == 3 && b.high >= p.entry_p * 1.07 {
+                xp = p.entry_p * 1.07; rsn = "TP"; hit = true
+            }
+            if hit {
+                cash += p.shares * xp * (1.0 - cost_leg)
+                let gp = ((xp - p.entry_p) / p.entry_p) * 100.0
+                trades.push(TradeRec {
+                    entry_date: dates[p.entry_t].clone(), exit_date: dates[t].clone(),
+                    symbol: stocks[p.si].symbol.clone(), sector: stocks[p.si].sector.clone(),
+                    hold_days: t - p.entry_t, entry_p: p.entry_p, exit_p: xp,
+                    reason: rsn, gross_pct: gp, net_pct: gp - cost_rt_pct,
+                })
+            } else {
+                if b.high > p.highest { p.highest = b.high }
+                keep2.push(p)
+            }
+        }
+        open_pos = move keep2
+
+        // 3. Execute pending entries at TODAY's OPEN
+        let cur_eq = cash
+        for p in open_pos {
+            let b = stocks[p.si].bars[t]
+            let px = if b.valid { b.open } else { p.entry_p }
+            cur_eq += p.shares * px
+        }
+        let target_slot = cur_eq / max_slots.to_f64()
+        for ei in 0..pend_entry_si.len() {
+            if open_pos.len() >= max_slots { break }
+            let si = pend_entry_si[ei]
+            if is_open(open_pos, si) { continue }
+            let sec = stocks[si].sector
+            if count_sector(open_pos, stocks, sec) >= max_per_sec { continue }
+            let b = stocks[si].bars[t]
+            if !b.valid || b.open < 50.0 { continue }
+            let alloc = if cash < target_slot { cash } else { target_slot }
+            if alloc < cur_eq * 0.03 { continue }
+            let ep = b.open
+            let shares = (alloc * (1.0 - cost_leg)) / ep
+            cash -= alloc
+            let sl_d = pend_entry_sl_dist[ei]
+            let sl_p = ep * (1.0 - sl_d / 100.0)
+            open_pos.push(OpenPos { si: si, entry_t: t, entry_p: ep, shares: shares, stop_p: sl_p, highest: ep })
+        }
+        pend_entry_si = Vec.new(); pend_entry_sl_dist = Vec.new()
+
+        // 4. Mark-to-market EOD equity
+        let eod_eq = cash
+        for p in open_pos {
+            let b = stocks[p.si].bars[t]
+            let px = if b.valid { b.close } else { p.entry_p }
+            eod_eq += p.shares * px
+        }
+        eq_curve.push(eod_eq)
+
+        if t + 1 >= total_t { continue }
+
+        // 5. Generate EOD signals at day t close for day t+1 open execution
+        let bull = nifty_bull[t]
+        let is_rebal_10 = ((t - start_t) % 10) == 0
+        let is_rebal_20 = ((t - start_t) % 20) == 0
+
+        // Exit signals on open positions
+        for p in open_pos {
+            let b = stocks[p.si].bars[t]
+            if !b.valid { continue }
+            let do_exit = false; let rsn = ""
+            if mode == 0 && b.close < b.ema13_l { do_exit = true; rsn = "EMA13_L" }
+            else if mode == 1 && (b.close < b.ema50 || !bull) { do_exit = true; rsn = "TREND_BRK" }
+            else if mode == 2 && (b.close < b.ema50 || !bull) { do_exit = true; rsn = "TREND_BRK" }
+            else if mode == 3 && (b.close >= b.ema10 || (t - p.entry_t) >= 10) {
+                do_exit = true; rsn = if b.close >= b.ema10 { "EMA10_REV" } else { "TIME10" }
+            }
+            else if mode == 4 && b.close < b.ema21 { do_exit = true; rsn = "EMA21" }
+            if do_exit { pend_exit_idx.push(p.si); pend_exit_rsn.push(rsn) }
+        }
+
+        // Entry signals (only in bull regime for modes 0,1,2,3,4)
+        let should_scan = if mode == 1 { is_rebal_20 } else if mode == 2 { is_rebal_10 } else { true }
+        if bull && should_scan && (open_pos.len() < max_slots || pend_exit_idx.len() > 0) {
+            let cand_si: Vec<u64> = Vec.new()
+            let cand_sc: Vec<f64> = Vec.new()
+            let cand_sl: Vec<f64> = Vec.new()
+            for si in 0..stocks.len() {
+                let b = stocks[si].bars[t]
+                if !b.valid || b.close < 300.0 || b.close > 3000.0 || b.ema200 <= 0.0 || b.atr14 <= 0.0 { continue }
+                if is_open(open_pos, si) { continue }
+                let atr_pct = (b.atr14 / b.close) * 100.0
+                if atr_pct < 0.5 || atr_pct > 8.0 { continue }
+                let rng = b.high - b.low
+                let cpos = if rng > 0.0 { (b.close - b.low) / rng } else { 0.5 }
+
+                if mode == 0 {
+                    // EMA(13) High/Low Channel breakout
+                    if b.close > b.ema13_h && b.vol20 > 0.0 && b.volume > b.vol20 * 1.3 && b.rs63 > 0.0 {
+                        cand_si.push(si); cand_sc.push(b.rs63)
+                        let sld = atr_pct * 2.5
+                        cand_sl.push(if sld > 8.0 { 8.0 } else { sld })
+                    }
+                } else if mode == 1 {
+                    // RS 126d Momentum Rotation
+                    if b.close > b.ema50 && b.rs126 > 0.5 {
+                        cand_si.push(si); cand_sc.push(b.rs126)
+                        let sld = atr_pct * 3.0
+                        cand_sl.push(if sld > 10.0 { 10.0 } else { sld })
+                    }
+                } else if mode == 2 {
+                    // RS 63d Fast Momentum Rotation
+                    if b.close > b.ema50 && b.rs63 > 0.6 {
+                        cand_si.push(si); cand_sc.push(b.rs63)
+                        let sld = atr_pct * 2.5
+                        cand_sl.push(if sld > 8.0 { 8.0 } else { sld })
+                    }
+                } else if mode == 3 {
+                    // Game Theory Capitulation Reversal Swing
+                    if b.close > b.ema200 && b.ret5 <= -6.0 && b.vol20 > 0.0 && b.volume >= b.vol20 * 1.5 && cpos >= 0.60 {
+                        cand_si.push(si); cand_sc.push(-b.ret5); cand_sl.push(5.0)
+                    }
+                } else if mode == 4 {
+                    // Stage-2 VCP Tight-Base Breakout
+                    if b.close > b.ema50 && b.ema50 > b.ema200 && b.rng30 > 0.0 && b.rng10 < b.rng30 * 0.65 && b.hi10_prev > 0.0 && b.close > b.hi10_prev && b.vol20 > 0.0 && b.volume > b.vol20 * 1.4 {
+                        cand_si.push(si); cand_sc.push(b.rs63)
+                        let sld = atr_pct * 2.0
+                        cand_sl.push(if sld > 7.0 { 7.0 } else { sld })
+                    }
+                }
+            }
+            // Select top 12 candidates by score descending
+            let lim: u64 = if cand_si.len() < 12 { cand_si.len() } else { 12 }
+            for a in 0..lim {
+                let best = a
+                for k in (a + 1)..cand_si.len() { if cand_sc[k] > cand_sc[best] { best = k } }
+                if best != a {
+                    let ti = cand_si[a]; cand_si[a] = cand_si[best]; cand_si[best] = ti
+                    let ts = cand_sc[a]; cand_sc[a] = cand_sc[best]; cand_sc[best] = ts
+                    let tl = cand_sl[a]; cand_sl[a] = cand_sl[best]; cand_sl[best] = tl
+                }
+                pend_entry_si.push(cand_si[a]); pend_entry_sl_dist.push(cand_sl[a])
+            }
+        }
+    }
+
+    // Close remaining open positions at final bar close for accurate final trade count
+    if total_t > 0 {
+        let lt = total_t - 1
+        for p in open_pos {
+            let b = stocks[p.si].bars[lt]
+            let xp = if b.valid { b.close } else { p.entry_p }
+            let gp = ((xp - p.entry_p) / p.entry_p) * 100.0
+            trades.push(TradeRec {
+                entry_date: dates[p.entry_t].clone(), exit_date: dates[lt].clone(),
+                symbol: stocks[p.si].symbol.clone(), sector: stocks[p.si].sector.clone(),
+                hold_days: lt - p.entry_t, entry_p: p.entry_p, exit_p: xp,
+                reason: "MTM_END", gross_pct: gp, net_pct: gp - cost_rt_pct,
+            })
+        }
+    }
+    SimOut { eq_curve: move eq_curve, trades: move trades }
+}
+
+pub fn max_dd_slice(eq: [f64], s: u64, e: u64) -> f64 {
+    let pk = 0.0; let dd = 0.0
+    for i in s..e {
+        let v = eq[i]
+        if v > pk { pk = v }
+        if pk > 0.0 {
+            let d = ((pk - v) / pk) * 100.0
+            if d > dd { dd = d }
+        }
+    }
+    dd
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    // 1. Load NIFTY_50 benchmark calendar & EMA(200) regime flag
+    let n50_text = std.sys.Fs.read_text("data/cache/upstox_1d/_NIFTY_50.csv")?
+    let dates: Vec<str> = Vec.new()
+    let n50_close: Vec<f64> = Vec.new()
+    let d_to_t: Map<str, u64> = Map.new()
+    for line in n50_text.lines() {
+        let t = line.trim()
+        if t.is_empty() { continue }
+        let cols = t.split(",")
+        if cols.len() < 5 { continue }
+        let c = std.num.parse_f64(cols[4]) ?? continue
+        let idx = dates.len()
+        let ds = cols[0].clone()
+        d_to_t.insert(ds.clone(), idx)
+        dates.push(ds); n50_close.push(c)
+    }
+    let total_t = dates.len()
+    let n50_ema200: Vec<f64> = Vec.with_capacity(total_t)
+    let nifty_bull: Vec<bool> = Vec.with_capacity(total_t)
+    let a200 = 2.0 / 201.0; let e200 = if total_t > 0 { n50_close[0] } else { 0.0 }
+    for i in 0..total_t {
+        if i > 0 { e200 = a200 * n50_close[i] + (1.0 - a200) * e200 }
+        n50_ema200.push(e200)
+        nifty_bull.push(n50_close[i] > e200)
+    }
+    // Start backtest at 2017-01-01 (10 full calendar years: 2017..2026)
+    let start_t: u64 = 0
+    for i in 0..total_t { if dates[i] >= "2017-01-01" { start_t = i; break } }
+    let bt_len = total_t - start_t
+    let years = bt_len.to_f64() / 247.0
+
+    // 2. Load all 304 Nifty 500 stocks aligned to master calendar
+    let man_text = std.sys.Fs.read_text("data/cache/nifty500_manifest.csv")?
+    let stocks: Vec<StockData> = Vec.new()
+    let first = true
+    for line in man_text.lines() {
+        let t = line.trim()
+        if t.is_empty() { continue }
+        if first { first = false; continue }
+        let cols = t.split(",")
+        if cols.len() < 6 || cols[5] != "1" { continue }
+        let sym = cols[0].clone()
+        let path = "data/cache/upstox_1d/$sym.csv"
+        if !std.sys.Fs.exists(path)? { continue }
+        let bars: Vec<Bar> = Vec.with_capacity(total_t)
+        for _ in 0..total_t { bars.push(empty_bar()) }
+        let stxt = std.sys.Fs.read_text(path)?
+        for bl in stxt.lines() {
+            let bt = bl.trim()
+            if bt.is_empty() { continue }
+            let bc = bt.split(",")
+            if bc.len() < 6 { continue }
+            let ti = match d_to_t.lookup(bc[0]) { .Some(v) => v, .None => continue }
+            let o = std.num.parse_f64(bc[1]) ?? continue
+            let h = std.num.parse_f64(bc[2]) ?? continue
+            let l = std.num.parse_f64(bc[3]) ?? continue
+            let c = std.num.parse_f64(bc[4]) ?? continue
+            let v = std.num.parse_f64(bc[5]) ?? 0.0
+            bars[ti] = Bar {
+                open: o, high: h, low: l, close: c, volume: v,
+                ema10: 0.0, ema13_h: 0.0, ema13_l: 0.0, ema21: 0.0, ema50: 0.0, ema200: 0.0,
+                atr14: 0.0, vol20: 0.0, ret5: 0.0, rs63: -999.0, rs126: -999.0,
+                rng10: 0.0, rng30: 0.0, hi10_prev: 0.0, valid: true,
+            }
+        }
+        compute_features(mut bars)
+        stocks.push(StockData { symbol: sym, sector: industry_to_sector(cols[2]), bars: move bars })
+    }
+
+    // Build year and month ranges inside [0, bt_len)
+    let yr_lbl: Vec<str> = Vec.new(); let yr_s: Vec<u64> = Vec.new(); let yr_e: Vec<u64> = Vec.new()
+    let mo_lbl: Vec<str> = Vec.new(); let mo_s: Vec<u64> = Vec.new(); let mo_e: Vec<u64> = Vec.new()
+    if bt_len > 0 {
+        let cy = dates[start_t][0..4].clone(); let ys: u64 = 0
+        let cm = dates[start_t][0..7].clone(); let ms: u64 = 0
+        for i in 1..bt_len {
+            let ds = dates[start_t + i]
+            if ds[0..4] != cy { yr_lbl.push(cy); yr_s.push(ys); yr_e.push(i); cy = ds[0..4].clone(); ys = i }
+            if ds[0..7] != cm { mo_lbl.push(cm); mo_s.push(ms); mo_e.push(i); cm = ds[0..7].clone(); ms = i }
+        }
+        yr_lbl.push(cy); yr_s.push(ys); yr_e.push(bt_len)
+        mo_lbl.push(cm); mo_s.push(ms); mo_e.push(bt_len)
+    }
+
+    // NIFTY_50 benchmark equity curve normalized to 100.0
+    let n50_eq: Vec<f64> = Vec.with_capacity(bt_len)
+    let n50_base = n50_close[start_t]
+    for i in 0..bt_len { n50_eq.push((n50_close[start_t + i] / n50_base) * 100.0) }
+    let n50_tot = n50_eq[bt_len - 1] - 100.0
+    let n50_cagr = cagr_pct(100.0, n50_eq[bt_len - 1], years)
+    let n50_dd = max_dd_slice(n50_eq, 0, bt_len)
+
+    let ids = ["PM1_EMA13_CHANNEL", "PM2_RS_MOM_126D", "PM3_RS_MOM_63D_FAST", "PM4_GT_SWING_REV", "PM5_VCP_BREAKOUT"]
+    let sum_csv = "strategy,trades,wr_pct,total_ret_pct,cagr_pct,pf,max_dd_pct,sharpe,avg_hold_days,pos_days,neg_days,flat_days,pos_day_pct,max_ws,max_ls,ret_15x_cost_pct,cagr_15x_pct\n"
+    sum_csv.push("NIFTY_50_BENCH,1,100.00,${fmt2(n50_tot)},${fmt2(n50_cagr)},99.99,${fmt2(n50_dd)},0.00,${bt_len},0,0,0,0.00,0,0,${fmt2(n50_tot)},${fmt2(n50_cagr)}\n")
+    let yr_csv = "strategy,year,ret_pct,max_dd_pct\n"
+    let mo_csv = "strategy,month,ret_pct,max_dd_pct\n"
+
+    // Benchmark yearly/monthly
+    for yi in 0..yr_lbl.len() {
+        let base = if yr_s[yi] == 0 { 100.0 } else { n50_eq[yr_s[yi] - 1] }
+        let ret = ((n50_eq[yr_e[yi] - 1] / base) - 1.0) * 100.0
+        yr_csv.push("NIFTY_50_BENCH,${yr_lbl[yi]},${fmt2(ret)},${fmt2(max_dd_slice(n50_eq, yr_s[yi], yr_e[yi]))}\n")
+    }
+    for mi in 0..mo_lbl.len() {
+        let base = if mo_s[mi] == 0 { 100.0 } else { n50_eq[mo_s[mi] - 1] }
+        let ret = ((n50_eq[mo_e[mi] - 1] / base) - 1.0) * 100.0
+        mo_csv.push("NIFTY_50_BENCH,${mo_lbl[mi]},${fmt2(ret)},${fmt2(max_dd_slice(n50_eq, mo_s[mi], mo_e[mi]))}\n")
+    }
+
+    let best_cagr = -999.0; let best_id = ""; let best_trades: Vec<TradeRec> = Vec.new()
+    for m in 0..5 {
+        let out = simulate_portfolio(stocks, dates, nifty_bull, start_t, m, 0.25)
+        let out15 = simulate_portfolio(stocks, dates, nifty_bull, start_t, m, 0.375)
+        let end_eq = out.eq_curve[bt_len - 1]
+        let tot_ret = end_eq - 100.0
+        let cg = cagr_pct(100.0, end_eq, years)
+        let dd = max_dd_slice(out.eq_curve, 0, bt_len)
+        let tot15 = out15.eq_curve[bt_len - 1] - 100.0
+        let cg15 = cagr_pct(100.0, out15.eq_curve[bt_len - 1], years)
+
+        let wins: u64 = 0; let gw = 0.0; let gl = 0.0; let hsum: u64 = 0
+        for tr in out.trades {
+            hsum += tr.hold_days
+            if tr.net_pct > 0.0 { wins += 1; gw += tr.net_pct } else { gl += -tr.net_pct }
+        }
+        let nt = out.trades.len()
+        let wr = if nt > 0 { (wins.to_f64() / nt.to_f64()) * 100.0 } else { 0.0 }
+        let pf = if gl > 0.0 { gw / gl } else if gw > 0.0 { 99.99 } else { 0.0 }
+        let avg_h = if nt > 0 { hsum.to_f64() / nt.to_f64() } else { 0.0 }
+
+        // Daily stats & Sharpe
+        let pos_d: u64 = 0; let neg_d: u64 = 0; let flat_d: u64 = 0
+        let ws: u64 = 0; let ls: u64 = 0; let mws: u64 = 0; let mls: u64 = 0
+        let dr_sum = 0.0; let dr_sq = 0.0
+        for i in 1..bt_len {
+            let prev = out.eq_curve[i - 1]
+            let dr = if prev > 0.0 { (out.eq_curve[i] - prev) / prev } else { 0.0 }
+            dr_sum += dr; dr_sq += dr * dr
+            if dr > 0.000001 { pos_d += 1; ws += 1; ls = 0; if ws > mws { mws = ws } }
+            else if dr < -0.000001 { neg_d += 1; ls += 1; ws = 0; if ls > mls { mls = ls } }
+            else { flat_d += 1 }
+        }
+        let nd = (bt_len - 1).to_f64()
+        let dm = dr_sum / nd
+        let dv = (dr_sq / nd) - dm * dm
+        let sharpe = if dv > 0.0 { (dm / sqrt_approx(dv)) * 15.716 } else { 0.0 }
+        let act_d = pos_d + neg_d
+        let pd_pct = if act_d > 0 { (pos_d.to_f64() / act_d.to_f64()) * 100.0 } else { 0.0 }
+
+        sum_csv.push("${ids[m]},${nt},${fmt2(wr)},${fmt2(tot_ret)},${fmt2(cg)},${fmt2(pf)},${fmt2(dd)},${fmt2(sharpe)},${fmt2(avg_h)},${pos_d},${neg_d},${flat_d},${fmt2(pd_pct)},${mws},${mls},${fmt2(tot15)},${fmt2(cg15)}\n")
+
+        for yi in 0..yr_lbl.len() {
+            let base = if yr_s[yi] == 0 { 100.0 } else { out.eq_curve[yr_s[yi] - 1] }
+            let ret = ((out.eq_curve[yr_e[yi] - 1] / base) - 1.0) * 100.0
+            yr_csv.push("${ids[m]},${yr_lbl[yi]},${fmt2(ret)},${fmt2(max_dd_slice(out.eq_curve, yr_s[yi], yr_e[yi]))}\n")
+        }
+        for mi in 0..mo_lbl.len() {
+            let base = if mo_s[mi] == 0 { 100.0 } else { out.eq_curve[mo_s[mi] - 1] }
+            let ret = ((out.eq_curve[mo_e[mi] - 1] / base) - 1.0) * 100.0
+            mo_csv.push("${ids[m]},${mo_lbl[mi]},${fmt2(ret)},${fmt2(max_dd_slice(out.eq_curve, mo_s[mi], mo_e[mi]))}\n")
+        }
+        if cg > best_cagr { best_cagr = cg; best_id = ids[m].clone(); best_trades = move out.trades }
+    }
+
+    std.sys.write_text("reports/pm_10y_summary.csv", sum_csv)?
+    std.sys.write_text("reports/pm_10y_yearly.csv", yr_csv)?
+    std.sys.write_text("reports/pm_10y_monthly.csv", mo_csv)?
+
+    let thdr = "entry_date,exit_date,symbol,sector,hold_days,entry_price,exit_price,reason,gross_pct,net_pct\n"
+    let tfull = thdr.clone()
+    for tr in best_trades {
+        tfull.push("${tr.entry_date},${tr.exit_date},${tr.symbol},${tr.sector},${tr.hold_days},${fmt2(tr.entry_p)},${fmt2(tr.exit_p)},${tr.reason},${fmt3(tr.gross_pct)},${fmt3(tr.net_pct)}\n")
+    }
+    std.sys.write_text("reports/pm_10y_best_trades.csv", tfull)?
+
+    let s50: u64 = if best_trades.len() > 50 { best_trades.len() - 50 } else { 0 }
+    let t50 = thdr
+    for i in s50..best_trades.len() {
+        let tr = best_trades[i]
+        t50.push("${tr.entry_date},${tr.exit_date},${tr.symbol},${tr.sector},${tr.hold_days},${fmt2(tr.entry_p)},${fmt2(tr.exit_p)},${tr.reason},${fmt3(tr.gross_pct)},${fmt3(tr.net_pct)}\n")
+    }
+    std.sys.write_text("reports/pm_10y_best_latest_50_trades.csv", t50)?
+
+    std.sys.Stdio.write_out("LOADED=${stocks.len()} DAYS=${bt_len} YEARS=${fmt2(years)} RANGE=${dates[start_t]}..${dates[total_t - 1]} BEST=${best_id} CAGR=${fmt2(best_cagr)}% NIFTY_CAGR=${fmt2(n50_cagr)}%\n")?
+}
+
+test "math helpers sanity" {
+    assert fabs(sqrt_approx(16.0) - 4.0) < 0.001
+    assert fabs(cagr_pct(100.0, 200.0, 10.0) - 7.177) < 0.05
+}
