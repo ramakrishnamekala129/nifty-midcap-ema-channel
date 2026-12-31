@@ -1,0 +1,5 @@
+Package {
+    name: "blood_5y_monthly"
+    version: "0.1.0"
+    entry: "blood_5y_monthly.main"
+}

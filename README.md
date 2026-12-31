@@ -106,3 +106,12 @@ See [blood_freq_wr75/README.md](blood_freq_wr75/README.md) for the Rules 10–14
 - `reports/freq_wr75_1y_grid.csv` — All 10 qualifying high-frequency strategies
 - `reports/freq_wr75_1y_best_trades.csv` / `reports/freq_wr75_1y_best_latest_50_trades.csv` — Full **517 trades** (+ latest **50**) of Rank #1
 
+### 1-Year Month-by-Month Backtest & Rule 18 Audit (`blood_5y_monthly/`)
+See [blood_5y_monthly/README.md](blood_5y_monthly/README.md) for the fresh 304-stock (`2025-12-30` to `2026-12-30`, `247` days) month-by-month breakdown and Rule 18 validation audit:
+- `reports/bt_5y_strategy_summary.csv` — Overall metrics across all 6 strategies (`0.06%` & `0.11%` RT)
+- `reports/bt_5y_yearly_breakdown.csv` — Year-by-year breakdown
+- `reports/bt_5y_monthly_all.csv` — Month-by-month (`YYYY-MM`) breakdown for all 6 strategies
+- `reports/bt_5y_best_trades.csv` / `reports/bt_5y_best_latest_50_trades.csv` — Full **517 trades** (+ latest **50**) of `S3_FREQ_HIGHWR`
+- `reports/bt_5y_highwr_trades.csv` / `reports/bt_5y_highwr_latest_50_trades.csv` — Full **517 trades** (+ latest **50**) of `S3_FREQ_HIGHWR`
+
+
