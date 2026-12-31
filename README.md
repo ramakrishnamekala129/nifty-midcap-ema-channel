@@ -114,4 +114,10 @@ See [blood_5y_monthly/README.md](blood_5y_monthly/README.md) for the fresh 304-s
 - `reports/bt_5y_best_trades.csv` / `reports/bt_5y_best_latest_50_trades.csv` — Full **517 trades** (+ latest **50**) of `S3_FREQ_HIGHWR`
 - `reports/bt_5y_highwr_trades.csv` / `reports/bt_5y_highwr_latest_50_trades.csv` — Full **517 trades** (+ latest **50**) of `S3_FREQ_HIGHWR`
 
+### Market Participant Behaviour & Strategic Interaction Engine (`blood_game_theory/`)
+See [blood_game_theory/README.md](blood_game_theory/README.md) for the native Blood **4-pillar Game Theory** engine (`CrowdState`, `MinimaxRisk`, `PrisonersDilemma`, `AntiPredictableExec`):
+- `reports/gt_comparison.csv` — Side-by-side comparison of all 4 pillars vs crowd-following baseline (`304` stocks, `247` days)
+- `reports/gt_best_trades.csv` / `reports/gt_best_latest_50_trades.csv` — Full **483 trades** (+ latest **50**) of `GT2_PRISONER_FADE`
+
+
 

@@ -155,3 +155,25 @@ Freshly fetched **304 / 304 Nifty 500 stocks (₹300–₹3,000)** from Upstox V
 - **Survivorship bias**: **WARN** (uses current Nifty 500 constituents)
 - Trade logs: [bt_5y_best_trades.csv](bt_5y_best_trades.csv) (`517` trades) & [bt_5y_best_latest_50_trades.csv](bt_5y_best_latest_50_trades.csv) (latest `50`).
 
+---
+
+## 9. Market Participant Behaviour & Strategic Interaction Engine (`blood_game_theory/`)
+
+Tested all **4 game theory pillars** natively in Blood (`v0.0.28`) across **304 / 304 Nifty 500 stocks (`₹300–₹3,000`, `2025-12-30` to `2026-12-30`, `247` days)**. Source: [gt_comparison.csv](gt_comparison.csv).
+
+| Strategy | Trades | Active | WR (`0.06%`/`0.11%`) | Sum (`0.06%`/`0.11%`) | Minimax `0.11%` | PF (`0.06%`/`0.11%`) | 10-Slot DD (`0.11%`) | Pos / Neg / No-Tr (`0.11%`) | % Green (`0.11%`) | Streaks |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`GT2_PRISONER_FADE`** *(Pillar 3 — NEW High-WR `0.11%` Peak!)* | **483** | **199** | **69.98% / 69.36%** | **`+46.53%` / `+22.38%`** | **`+9.85%`** | **1.21 / 1.10** | **`1.95%`** | **123 / 76 / 48** | **`61.81%`** | **9W / 5L** |
+| `GT5_FADE_CROWD_LONG` *(P1+P2)* | 305 | 159 | 62.95% / 62.62% | `-25.16%` / `-40.41%` | `-26.43%` | 0.85 / 0.77 | 4.47% | 94 / 65 / 88 | 59.12% | 7W / 5L |
+| `GT4_FULL_4PILLARS` *(All 4)* | 1,195 | 242 | 46.78% / 46.11% | `-33.78%` / `-93.53%` | `-86.14%` | 0.93 / 0.81 | 10.32% | 99 / 143 / 5 | 40.91% | 4W / 11L |
+| `GT3_POST_SWEEP` *(P4)* | 1,474 | 245 | 45.79% / 45.25% | `-42.34%` / `-116.04%` | `-108.77%` | 0.92 / 0.80 | 11.83% | 97 / 148 / 2 | 39.59% | 5W / 9L |
+| `GT0_BASELINE_CONT` *(Crowd-follow)* | 2,359 | 247 | 31.41% / 30.69% | `-45.09%` / `-163.04%` | `-163.04%` | 0.97 / 0.90 | 20.89% | 102 / 145 / 0 | 41.30% | 8W / 9L |
+| `GT1_CROWD_FADE_ALL` *(P1 naive fade)* | 2,155 | 247 | 35.82% / 35.55% | `-70.56%` / `-178.31%` | `-174.96%` | 0.94 / 0.85 | 18.73% | 98 / 149 / 0 | 39.68% | 4W / 8L |
+
+### Rule 18 (`VALIDATION_RULES`) Audit on `GT2_PRISONER_FADE`
+- **PASS**: `min_trades >= 300` (`483`), net profit after costs (`+46.53%` @ `0.06%`, `+22.38%` @ `0.11%`), Sharpe **`1.74`** @ `0.06%` (preferred `>= 1.50`), low stock concentration (`GRAVITA` only `5.4%–5.8%`), `1.5×` cost stress @ `0.09%` RT (`+32.03%`).
+- **FAIL / CAVEAT (not live-ready yet)**: Chronological 70/30 OOS (`n=145`) is flat @ `0.06%` (`+0.0028%/tr`, PF `1.01`) and **negative @ `0.11%`** (`-0.0472%/tr`, PF `0.90`); bootstrap 95% CI lower bound < 0 (`-0.0219%` @ `0.06%`, `-0.0719%` @ `0.11%`); `1.5×` cost stress @ `0.165%` RT is `-4.19%`; survivorship bias `WARN` (current Nifty 500 constituents).
+- **Monte Carlo 95th-pct DD (10-slot)**: `3.02%` (`0.06%`) / `3.68%` (`0.11%`).
+- Trade logs: [gt_best_trades.csv](gt_best_trades.csv) (`483` trades) & [gt_best_latest_50_trades.csv](gt_best_latest_50_trades.csv) (latest `50`).
+
+

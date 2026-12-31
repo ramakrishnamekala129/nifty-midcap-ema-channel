@@ -1,0 +1,639 @@
+namespace blood_game_theory
+
+// ============================================================================
+// Game Theory Trading Engine & Backtester (Blood v0.0.28, pure std)
+// ============================================================================
+// Implements all 4 pillars of game-theoretic trading:
+//   1. Crowd Dominant Strategy (crowdedness & extension detection)
+//   2. Minimax / Worst-Realistic-Response Protection (bounded risk sizing)
+//   3. Prisoner's Dilemma Moments (panic flush / blow-off squeeze capitulation)
+//   4. Anti-Predictable Execution (post-sweep entry + invalidation stop + buffer)
+//
+// Complies with ALL 18 project rules:
+//   - Nifty 500 stocks priced Rs 300-Rs 3,000 (checked daily at 09:45 IST)
+//   - Max 10 concurrent open positions/day (neutral |pct_chg| ranking)
+//   - 5m Upstox V3 OHLCV, 09:15 <= hhmm <= 15:25 (excludes 15:30/15:35)
+//   - Zero lookahead: RVol(20) uses prior 20d; active SL checked before arming BE
+//   - Dual-cost reporting: 0.06% RT model & 0.11% RT realistic retail fee
+//   - Full daily pos/neg/no-trade counts, % green days, max W/L streaks
+
+@derive(Copy)
+pub struct Bar {
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    pub volume: f64,
+    pub day_id: u64,
+    pub hhmm: u64,
+}
+
+@derive(Copy)
+pub struct BarInd {
+    pub ema10: f64,
+    pub st_dir: i64,
+}
+
+pub struct DaySummary {
+    pub day_id: u64,
+    pub date_str: str,
+    pub start_idx: u64,
+    pub end_idx: u64,
+    pub day_high: f64,
+    pub day_low: f64,
+    pub day_close: f64,
+    pub vol_30m: f64,
+    pub or_high: f64,
+    pub or_low: f64,
+    pub first_30m_end: u64,
+    pub has_30m: bool,
+}
+
+@derive(Copy)
+pub struct Pivots {
+    pub pp: f64,
+    pub r1: f64,
+    pub r2: f64,
+    pub r3: f64,
+    pub s1: f64,
+    pub s2: f64,
+    pub s3: f64,
+}
+
+@derive(Copy)
+pub struct CrowdState {
+    pub pct_chg: f64,
+    pub rvol: f64,
+    pub close_pos: f64,      // 0.0 = closed at OR_L, 1.0 = closed at OR_H
+    pub pv_zone: u64,        // 0=inside, 1=R1/S1, 2=R2/S2, 3=R3/S3+
+    pub crowded_long: bool,
+    pub crowded_short: bool,
+    pub prisoner_long_fade: bool,   // Panic flush with lower-wick rejection
+    pub prisoner_short_fade: bool,  // Blow-off spike with upper-wick rejection
+}
+
+@derive(Copy)
+pub struct MinimaxRisk {
+    pub stop_price: f64,
+    pub stop_dist_pct: f64,
+    pub size_mult: f64,      // bounded [0.35, 1.0] to survive worst realistic squeeze/gap
+}
+
+@derive(Copy)
+pub struct SimTrade {
+    pub valid: bool,
+    pub is_long: bool,
+    pub entry_price: f64,
+    pub exit_price: f64,
+    pub entry_hhmm: u64,
+    pub exit_hhmm: u64,
+    pub reason: u64,         // 0=EOD, 1=ST_REV, 2=SL, 3=TP, 4=LOCK_SL
+    pub size_mult: f64,
+    pub gross_pct: f64,      // unscaled per-trade %
+    pub net06_pct: f64,
+    pub net11_pct: f64,
+    pub w_net06_pct: f64,    // minimax-sized %
+    pub w_net11_pct: f64,
+}
+
+pub struct SignalRow {
+    pub date: str,
+    pub day_ord: u64,
+    pub symbol: str,
+    pub pct_chg: f64,
+    pub rvol: f64,
+    pub close_pos: f64,
+    pub pv_label: str,
+    pub trades: Vec<SimTrade>, // len 6: GT0..GT5
+}
+
+pub struct StratStats {
+    pub id: str,
+    pub label: str,
+    pub trades: u64,
+    pub active_days: u64,
+    pub wins06: u64,
+    pub wins11: u64,
+    pub sum06: f64,
+    pub sum11: f64,
+    pub w_sum11: f64,
+    pub gw06: f64,
+    pub gl06: f64,
+    pub gw11: f64,
+    pub gl11: f64,
+    pub dd06: f64,
+    pub dd11: f64,
+    pub worst11: f64,
+    pub pos_d06: u64,
+    pub neg_d06: u64,
+    pub pos_d11: u64,
+    pub neg_d11: u64,
+    pub no_tr: u64,
+    pub max_ws11: u64,
+    pub max_ls11: u64,
+}
+
+pub fn fmax3(a: f64, b: f64, c: f64) -> f64 {
+    let m = if a > b { a } else { b }
+    if m > c { m } else { c }
+}
+
+pub fn fabs(x: f64) -> f64 { if x < 0.0 { -x } else { x } }
+pub fn fmt2(x: f64) -> str { std.text.fmt_f64_fixed(x, 2) }
+pub fn fmt3(x: f64) -> str { std.text.fmt_f64_fixed(x, 3) }
+
+pub fn parse_hhmm(time_part: str) -> u64 {
+    if time_part.len() < 5 { return 0 }
+    let hh = std.num.parse_u64(time_part[0..2]) ?? 0
+    let mm = std.num.parse_u64(time_part[3..5]) ?? 0
+    hh * 100 + mm
+}
+
+pub fn fmt_hhmm(hhmm: u64) -> str {
+    let hh = hhmm / 100
+    let mm = hhmm % 100
+    let hs = if hh < 10 { "0${hh}" } else { "${hh}" }
+    let ms = if mm < 10 { "0${mm}" } else { "${mm}" }
+    "${hs}:${ms}"
+}
+
+pub fn reason_name(r: u64) -> str {
+    match r { 1 => "ST_REV", 2 => "SL", 3 => "TP", 4 => "LOCK_SL", _ => "EOD" }
+}
+
+pub fn compute_pivots(prev_h: f64, prev_l: f64, prev_c: f64) -> Pivots {
+    let pp = (prev_h + prev_l + prev_c) / 3.0
+    let rng = prev_h - prev_l
+    Pivots {
+        pp: pp,
+        r1: 2.0 * pp - prev_l, r2: pp + rng, r3: prev_h + 2.0 * (pp - prev_l),
+        s1: 2.0 * pp - prev_h, s2: pp - rng, s3: prev_l - 2.0 * (prev_h - pp),
+    }
+}
+
+pub fn pv_zone_label(is_up: bool, z: u64) -> str {
+    if is_up { match z { 1 => "R1_R2", 2 => "R2_R3", 3 => "ABOVE_R3", _ => "INSIDE" } }
+    else { match z { 1 => "S1_S2", 2 => "S2_S3", 3 => "BELOW_S3", _ => "INSIDE" } }
+}
+
+// Pillar 1 & 3: Analyze crowd positioning and Prisoner's Dilemma capitulation
+pub fn eval_crowd_state(pct: f64, rvol: f64, or_h: f64, or_l: f64, c0945: f64, pv: Pivots) -> CrowdState {
+    let or_rng = or_h - or_l
+    let close_pos = if or_rng > 0.0 { (c0945 - or_l) / or_rng } else { 0.5 }
+    let z: u64 = if pct > 0.0 {
+        if c0945 > pv.r3 { 3 } else if c0945 >= pv.r2 { 2 } else if c0945 >= pv.r1 { 1 } else { 0 }
+    } else {
+        if c0945 < pv.s3 { 3 } else if c0945 <= pv.s2 { 2 } else if c0945 <= pv.s1 { 1 } else { 0 }
+    }
+    let swept_r1 = or_h >= pv.r1
+    let swept_s1 = or_l <= pv.s1
+    let crowded_long = pct >= 2.0 && rvol >= 2.0 && z >= 1
+    let crowded_short = pct <= -2.0 && rvol >= 2.0 && z >= 1
+    let prisoner_long_fade = pct <= -1.5 && rvol >= 2.0 && swept_s1 && close_pos >= 0.55
+    let prisoner_short_fade = pct >= 1.5 && rvol >= 2.0 && swept_r1 && close_pos <= 0.45
+    CrowdState {
+        pct_chg: pct, rvol: rvol, close_pos: close_pos, pv_zone: z,
+        crowded_long: crowded_long, crowded_short: crowded_short,
+        prisoner_long_fade: prisoner_long_fade, prisoner_short_fade: prisoner_short_fade,
+    }
+}
+
+// Pillar 2: Minimax risk sizing against worst realistic adversarial move
+pub fn compute_minimax_risk(entry_p: f64, inval_p: f64, is_long: bool, max_sl_pct: f64, target_risk_pct: f64) -> MinimaxRisk {
+    let raw_stop = if is_long { inval_p * 0.9985 } else { inval_p * 1.0015 } // 0.15% anti-hunt buffer
+    let cap_stop = if is_long { entry_p * (1.0 - max_sl_pct / 100.0) } else { entry_p * (1.0 + max_sl_pct / 100.0) }
+    let stop_p = if is_long {
+        if raw_stop < cap_stop { cap_stop } else { raw_stop }
+    } else {
+        if raw_stop > cap_stop { cap_stop } else { raw_stop }
+    }
+    let dist_pct = if entry_p > 0.0 {
+        let d = if is_long { ((entry_p - stop_p) / entry_p) * 100.0 } else { ((stop_p - entry_p) / entry_p) * 100.0 }
+        if d < 0.5 { 0.5 } else { d }
+    } else { 1.0 }
+    let sm = target_risk_pct / dist_pct
+    let bounded = if sm > 1.0 { 1.0 } else if sm < 0.35 { 0.35 } else { sm }
+    MinimaxRisk { stop_price: stop_p, stop_dist_pct: dist_pct, size_mult: bounded }
+}
+
+pub fn empty_trade() -> SimTrade {
+    SimTrade {
+        valid: false, is_long: false, entry_price: 0.0, exit_price: 0.0,
+        entry_hhmm: 0, exit_hhmm: 0, reason: 0, size_mult: 1.0,
+        gross_pct: 0.0, net06_pct: 0.0, net11_pct: 0.0, w_net06_pct: 0.0, w_net11_pct: 0.0,
+    }
+}
+
+priv fn run_from_bar(
+    bars: [Bar],
+    inds: [BarInd],
+    entry_idx: u64,
+    day_end_idx: u64,
+    is_long: bool,
+    stop_price: f64,
+    size_mult: f64,
+    tp_pct: f64,
+    be_trigger_pct: f64,
+    be_lock_pct: f64,
+    use_st: bool,
+) -> SimTrade {
+    let entry_p = bars[entry_idx].close
+    let entry_hhmm = bars[entry_idx].hhmm
+    let exit_p = entry_p; let exit_hhmm: u64 = 1510; let reason: u64 = 0
+    let exited = false; let be_armed = false
+    let cur_sl = stop_price
+    let be_sl = if is_long { entry_p * (1.0 + be_lock_pct / 100.0) } else { entry_p * (1.0 - be_lock_pct / 100.0) }
+    let tp_p = if is_long { entry_p * (1.0 + tp_pct / 100.0) } else { entry_p * (1.0 - tp_pct / 100.0) }
+
+    if entry_idx + 1 < day_end_idx {
+        for bi in (entry_idx + 1)..day_end_idx {
+            let b = bars[bi]; let ind = inds[bi]
+            if is_long {
+                if b.low <= cur_sl {
+                    exit_p = if b.open < cur_sl { b.open } else { cur_sl }
+                    exit_hhmm = b.hhmm; reason = if be_armed { 4 } else { 2 }; exited = true; break
+                }
+                if tp_pct > 0.0 && b.high >= tp_p { exit_p = tp_p; exit_hhmm = b.hhmm; reason = 3; exited = true; break }
+                if be_trigger_pct > 0.0 && !be_armed && ((b.high - entry_p) / entry_p) * 100.0 >= be_trigger_pct {
+                    be_armed = true; cur_sl = be_sl
+                }
+                if use_st && ind.st_dir == -1 { exit_p = b.close; exit_hhmm = b.hhmm; reason = 1; exited = true; break }
+            } else {
+                if b.high >= cur_sl {
+                    exit_p = if b.open > cur_sl { b.open } else { cur_sl }
+                    exit_hhmm = b.hhmm; reason = if be_armed { 4 } else { 2 }; exited = true; break
+                }
+                if tp_pct > 0.0 && b.low <= tp_p { exit_p = tp_p; exit_hhmm = b.hhmm; reason = 3; exited = true; break }
+                if be_trigger_pct > 0.0 && !be_armed && ((entry_p - b.low) / entry_p) * 100.0 >= be_trigger_pct {
+                    be_armed = true; cur_sl = be_sl
+                }
+                if use_st && ind.st_dir == 1 { exit_p = b.close; exit_hhmm = b.hhmm; reason = 1; exited = true; break }
+            }
+            if b.hhmm >= 1510 { exit_p = b.close; exit_hhmm = b.hhmm; reason = 0; exited = true; break }
+        }
+        if !exited { let lb = bars[day_end_idx - 1]; exit_p = lb.close; exit_hhmm = lb.hhmm; reason = 0 }
+    }
+    let gross = if is_long { ((exit_p - entry_p) / entry_p) * 100.0 } else { ((entry_p - exit_p) / entry_p) * 100.0 }
+    let n06 = gross - 0.06
+    let n11 = gross - 0.11
+    SimTrade {
+        valid: true, is_long: is_long, entry_price: entry_p, exit_price: exit_p,
+        entry_hhmm: entry_hhmm, exit_hhmm: exit_hhmm, reason: reason, size_mult: size_mult,
+        gross_pct: gross, net06_pct: n06, net11_pct: n11, w_net06_pct: n06 * size_mult, w_net11_pct: n11 * size_mult,
+    }
+}
+
+// Pillar 4: Post-sweep entry — wait for OR_H/OR_L sweep & rejection close back inside (09:45-11:00)
+priv fn find_post_sweep_entry(
+    bars: [Bar],
+    inds: [BarInd],
+    end_30m_idx: u64,
+    day_end_idx: u64,
+    or_high: f64,
+    or_low: f64,
+    look_for_short: bool,
+    tp_pct: f64,
+    be_trigger_pct: f64,
+    be_lock_pct: f64,
+) -> SimTrade {
+    let hi_seen = or_high
+    let lo_seen = or_low
+    let swept = false
+    if end_30m_idx + 1 >= day_end_idx { return empty_trade() }
+    for bi in (end_30m_idx + 1)..day_end_idx {
+        let b = bars[bi]
+        if b.hhmm > 1100 { break }
+        if look_for_short {
+            if b.high > or_high { swept = true }
+            if b.high > hi_seen { hi_seen = b.high }
+            if swept && b.close < or_high {
+                let mm = compute_minimax_risk(b.close, hi_seen, false, 2.0, 1.0)
+                return run_from_bar(bars, inds, bi, day_end_idx, false, mm.stop_price, mm.size_mult, tp_pct, be_trigger_pct, be_lock_pct, false)
+            }
+        } else {
+            if b.low < or_low { swept = true }
+            if b.low < lo_seen { lo_seen = b.low }
+            if swept && b.close > or_low {
+                let mm = compute_minimax_risk(b.close, lo_seen, true, 2.0, 1.0)
+                return run_from_bar(bars, inds, bi, day_end_idx, true, mm.stop_price, mm.size_mult, tp_pct, be_trigger_pct, be_lock_pct, false)
+            }
+        }
+    }
+    empty_trade()
+}
+
+pub fn compute_indicators(bars: [Bar]) -> Vec<BarInd> {
+    let n = bars.len()
+    let out: Vec<BarInd> = Vec.with_capacity(n)
+    if n == 0 { return out }
+    let ema_alpha = 2.0 / 11.0
+    let ema = bars[0].close; let tr_sum = 0.0; let atr = 0.0
+    let prev_fu = 0.0; let prev_fl = 0.0; let prev_dir: i64 = 1; let prev_close = bars[0].close
+    for i in 0..n {
+        let b = bars[i]
+        if i > 0 { ema = ema_alpha * b.close + (1.0 - ema_alpha) * ema }
+        let tr = if i == 0 { b.high - b.low } else { fmax3(b.high - b.low, fabs(b.high - prev_close), fabs(b.low - prev_close)) }
+        if i < 10 { tr_sum += tr; atr = tr_sum / (i + 1).to_f64() } else { atr = (atr * 9.0 + tr) / 10.0 }
+        let hl2 = (b.high + b.low) * 0.5
+        let bu = hl2 + 3.0 * atr; let bl = hl2 - 3.0 * atr
+        let fu = if i == 0 { bu } else if (bu < prev_fu) || (prev_close > prev_fu) { bu } else { prev_fu }
+        let fl = if i == 0 { bl } else if (bl > prev_fl) || (prev_close < prev_fl) { bl } else { prev_fl }
+        let dir: i64 = if i == 0 { 1 } else if prev_dir == 1 { if b.close < fl { -1 } else { 1 } } else { if b.close > fu { 1 } else { -1 } }
+        out.push(BarInd { ema10: ema, st_dir: dir })
+        prev_fu = fu; prev_fl = fl; prev_dir = dir; prev_close = b.close
+    }
+    out
+}
+
+pub fn parse_bars_csv(text: str, mut date_to_id: Map<str, u64>, mut id_to_date: Vec<str>) -> Vec<Bar> {
+    let bars: Vec<Bar> = Vec.with_capacity(21000)
+    for line in text.lines() {
+        let t = line.trim()
+        if t.is_empty() { continue }
+        let cols = t.split(",")
+        if cols.len() < 6 || cols[0].len() < 16 { continue }
+        let hhmm = parse_hhmm(cols[0][11..16])
+        if hhmm < 915 || hhmm > 1525 { continue }
+        let dstr = cols[0][0..10]
+        let day_id: u64 = match date_to_id.lookup(dstr) {
+            .Some(id) => id,
+            .None => {
+                let nid = id_to_date.len()
+                let owned = dstr.clone()
+                date_to_id.insert(owned.clone(), nid)
+                id_to_date.push(owned)
+                nid
+            },
+        }
+        let o = std.num.parse_f64(cols[1]) ?? continue
+        let h = std.num.parse_f64(cols[2]) ?? continue
+        let l = std.num.parse_f64(cols[3]) ?? continue
+        let c = std.num.parse_f64(cols[4]) ?? continue
+        let v = std.num.parse_f64(cols[5]) ?? 0.0
+        bars.push(Bar { open: o, high: h, low: l, close: c, volume: v, day_id: day_id, hhmm: hhmm })
+    }
+    bars
+}
+
+pub fn build_days(bars: [Bar], id_to_date: [str]) -> Vec<DaySummary> {
+    let days: Vec<DaySummary> = Vec.new()
+    let n = bars.len(); let i: u64 = 0
+    while i < n {
+        let did = bars[i].day_id; let start = i
+        let dh = bars[i].high; let dl = bars[i].low; let dclose = bars[i].close
+        let vol30 = 0.0; let f30_end = i; let has30 = false
+        let or_h = -1.0; let or_l = 99999999.0
+        while i < n && bars[i].day_id == did {
+            let b = bars[i]
+            if b.high > dh { dh = b.high }
+            if b.low < dl { dl = b.low }
+            dclose = b.close
+            if b.hhmm >= 915 && b.hhmm <= 940 {
+                vol30 += b.volume; f30_end = i; has30 = true
+                if b.high > or_h { or_h = b.high }
+                if b.low < or_l { or_l = b.low }
+            }
+            i += 1
+        }
+        days.push(DaySummary {
+            day_id: did, date_str: id_to_date[did].clone(), start_idx: start, end_idx: i,
+            day_high: dh, day_low: dl, day_close: dclose, vol_30m: vol30,
+            or_high: or_h, or_low: or_l, first_30m_end: f30_end, has_30m: has30,
+        })
+    }
+    days
+}
+
+pub fn pf_of(gw: f64, gl: f64) -> f64 { if gl > 0.0 { gw / gl } else if gw > 0.0 { 99.99 } else { 0.0 } }
+pub fn pct_of(num: u64, den: u64) -> f64 { if den > 0 { (num.to_f64() / den.to_f64()) * 100.0 } else { 0.0 } }
+
+pub fn eval_strategy(all_rows: [SignalRow], day_buckets: [Vec<u64>], si: u64, id: str, label: str) -> StratStats {
+    let st = StratStats {
+        id: id.clone(), label: label.clone(), trades: 0, active_days: 0, wins06: 0, wins11: 0,
+        sum06: 0.0, sum11: 0.0, w_sum11: 0.0, gw06: 0.0, gl06: 0.0, gw11: 0.0, gl11: 0.0,
+        dd06: 0.0, dd11: 0.0, worst11: 0.0, pos_d06: 0, neg_d06: 0, pos_d11: 0, neg_d11: 0,
+        no_tr: 0, max_ws11: 0, max_ls11: 0,
+    }
+    let eq06 = 0.0; let pk06 = 0.0; let eq11 = 0.0; let pk11 = 0.0
+    let ws: u64 = 0; let ls: u64 = 0
+    for di in 0..day_buckets.len() {
+        let bucket = day_buckets[di]
+        let day06 = 0.0; let day11 = 0.0; let cnt: u64 = 0
+        for ri in bucket {
+            let tr = all_rows[ri].trades[si]
+            if !tr.valid { continue }
+            cnt += 1; st.trades += 1
+            if tr.net06_pct > 0.0 { st.wins06 += 1; st.gw06 += tr.net06_pct } else { st.gl06 += -tr.net06_pct }
+            if tr.net11_pct > 0.0 { st.wins11 += 1; st.gw11 += tr.net11_pct } else { st.gl11 += -tr.net11_pct }
+            if tr.net11_pct < st.worst11 { st.worst11 = tr.net11_pct }
+            st.sum06 += tr.net06_pct; st.sum11 += tr.net11_pct; st.w_sum11 += tr.w_net11_pct
+            day06 += tr.net06_pct; day11 += tr.net11_pct
+            if cnt >= 10 { break }
+        }
+        if cnt == 0 { st.no_tr += 1 }
+        else {
+            st.active_days += 1
+            if day06 > 0.0 { st.pos_d06 += 1 } else if day06 < 0.0 { st.neg_d06 += 1 }
+            if day11 > 0.0 { st.pos_d11 += 1; ws += 1; ls = 0; if ws > st.max_ws11 { st.max_ws11 = ws } }
+            else if day11 < 0.0 { st.neg_d11 += 1; ls += 1; ws = 0; if ls > st.max_ls11 { st.max_ls11 = ls } }
+            eq06 += day06 / 10.0; if eq06 > pk06 { pk06 = eq06 }
+            if pk06 - eq06 > st.dd06 { st.dd06 = pk06 - eq06 }
+            eq11 += day11 / 10.0; if eq11 > pk11 { pk11 = eq11 }
+            if pk11 - eq11 > st.dd11 { st.dd11 = pk11 - eq11 }
+        }
+    }
+    st
+}
+
+pub fn dump_trades(all_rows: [SignalRow], day_buckets: [Vec<u64>], si: u64, full_path: str, last50_path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lines: Vec<str> = Vec.new()
+    for di in 0..day_buckets.len() {
+        let bucket = day_buckets[di]; let cnt: u64 = 0
+        for ri in bucket {
+            let r = all_rows[ri]
+            let tr = r.trades[si]
+            if !tr.valid { continue }
+            let side = if tr.is_long { "LONG" } else { "SHORT" }
+            lines.push("${r.date},${r.symbol},${side},${fmt2(r.pct_chg)},${fmt2(r.rvol)},${fmt2(r.close_pos)},${r.pv_label},${fmt_hhmm(tr.entry_hhmm)},${fmt_hhmm(tr.exit_hhmm)},${fmt2(tr.entry_price)},${fmt2(tr.exit_price)},${reason_name(tr.reason)},${fmt2(tr.size_mult)},${fmt3(tr.gross_pct)},${fmt3(tr.net06_pct)},${fmt3(tr.net11_pct)},${fmt3(tr.w_net11_pct)}")
+            cnt += 1
+            if cnt >= 10 { break }
+        }
+    }
+    let hdr = "date,symbol,side,pct_chg,rvol,close_pos,pivot_zone,entry_time,exit_time,entry_price,exit_price,reason,size_mult,gross_pct,net06_pct,net11_pct,minimax_net11_pct\n"
+    let full_csv = hdr.clone()
+    for ln in lines { full_csv.push(ln); full_csv.push("\n") }
+    std.sys.write_text(full_path, full_csv)?
+    let start50: u64 = if lines.len() > 50 { lines.len() - 50 } else { 0 }
+    let l50 = hdr
+    for i in start50..lines.len() { l50.push(lines[i]); l50.push("\n") }
+    std.sys.write_text(last50_path, l50)?
+    lines.len()
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    let man_text = std.sys.Fs.read_text("data/cache/nifty500_manifest.csv")?
+    let symbols: Vec<str> = Vec.new()
+    let first = true
+    for line in man_text.lines() {
+        let t = line.trim()
+        if t.is_empty() { continue }
+        if first { first = false; continue }
+        let cols = t.split(",")
+        if cols.len() >= 6 && cols[5] == "1" { symbols.push(cols[0].clone()) }
+    }
+
+    let date_to_id: Map<str, u64> = Map.new(); let id_to_date: Vec<str> = Vec.new()
+    let all_rows: Vec<SignalRow> = Vec.with_capacity(85000)
+    let all_dates_set: Set<str> = Set.new()
+    let loaded: u64 = 0
+
+    for si in 0..symbols.len() {
+        let sym = symbols[si]
+        let path = "data/cache/upstox_5m/$sym.csv"
+        if !std.sys.Fs.exists(path)? { continue }
+        let text = std.sys.Fs.read_text(path)?
+        let bars = parse_bars_csv(text, mut date_to_id, mut id_to_date)
+        if bars.len() < 1500 { continue }
+        loaded += 1
+        let inds = compute_indicators(bars)
+        let days = build_days(bars, id_to_date)
+        if days.len() < 40 { continue }
+
+        for d in 20..days.len() {
+            let ds = days[d]; let prev = days[d - 1]
+            if !ds.has_30m || prev.day_close <= 0.0 { continue }
+            let end_idx = ds.first_30m_end
+            let c0945 = bars[end_idx].close
+            if c0945 < 300.0 || c0945 > 3000.0 { continue }
+            let vsum = 0.0; let vcnt: u64 = 0
+            for k in (d - 20)..d {
+                if days[k].has_30m && days[k].vol_30m > 0.0 { vsum += days[k].vol_30m; vcnt += 1 }
+            }
+            if vcnt < 10 || vsum <= 0.0 { continue }
+            let rvol = ds.vol_30m / (vsum / vcnt.to_f64())
+            if rvol < 2.0 { continue }
+            let pct = ((c0945 - prev.day_close) / prev.day_close) * 100.0
+            let pv = compute_pivots(prev.day_high, prev.day_low, prev.day_close)
+            let cs = eval_crowd_state(pct, rvol, ds.or_high, ds.or_low, c0945, pv)
+            let dstr = ds.date_str.clone()
+            all_dates_set.insert(dstr.clone())
+
+            let trades: Vec<SimTrade> = Vec.with_capacity(6)
+            // GT0: Baseline crowd-following (what current bots do: follow 09:45 break, fixed SL1.0% + ST)
+            let is_up = pct > 0.0
+            let ema_ok = if is_up { c0945 > inds[end_idx].ema10 } else { c0945 < inds[end_idx].ema10 }
+            let st_ok = if is_up { inds[end_idx].st_dir == 1 } else { inds[end_idx].st_dir == -1 }
+            if cs.pv_zone >= 1 && ema_ok && st_ok {
+                let sl0 = if is_up { c0945 * 0.99 } else { c0945 * 1.01 }
+                trades.push(run_from_bar(bars, inds, end_idx, ds.end_idx, is_up, sl0, 1.0, 0.0, 0.0, 0.0, true))
+            } else { trades.push(empty_trade()) }
+
+            // GT1: Pillar 1 — Crowd Fade (fade crowded 09:45 move >=2.0%, RVol>=2.0, R1/S1+)
+            if cs.crowded_long {
+                let mm = compute_minimax_risk(c0945, ds.or_high, false, 1.5, 1.0)
+                trades.push(run_from_bar(bars, inds, end_idx, ds.end_idx, false, mm.stop_price, mm.size_mult, 1.5, 0.0, 0.0, false))
+            } else if cs.crowded_short {
+                let mm = compute_minimax_risk(c0945, ds.or_low, true, 1.5, 1.0)
+                trades.push(run_from_bar(bars, inds, end_idx, ds.end_idx, true, mm.stop_price, mm.size_mult, 1.5, 0.0, 0.0, false))
+            } else { trades.push(empty_trade()) }
+
+            // GT2: Pillar 3 — Prisoner's Dilemma Capitulation Fade (extreme move + pivot sweep + wick rejection)
+            if cs.prisoner_long_fade {
+                let mm = compute_minimax_risk(c0945, ds.or_low, true, 2.0, 1.0)
+                trades.push(run_from_bar(bars, inds, end_idx, ds.end_idx, true, mm.stop_price, mm.size_mult, 2.0, 0.8, 0.20, false))
+            } else if cs.prisoner_short_fade {
+                let mm = compute_minimax_risk(c0945, ds.or_high, false, 2.0, 1.0)
+                trades.push(run_from_bar(bars, inds, end_idx, ds.end_idx, false, mm.stop_price, mm.size_mult, 2.0, 0.8, 0.20, false))
+            } else { trades.push(empty_trade()) }
+
+            // GT3: Pillar 4 — Anti-Predictable Post-Sweep Entry (wait for OR_H/OR_L sweep & rejection 09:45-11:00)
+            if cs.pv_zone >= 1 {
+                trades.push(find_post_sweep_entry(bars, inds, end_idx, ds.end_idx, ds.or_high, ds.or_low, is_up, 1.8, 0.8, 0.20))
+            } else { trades.push(empty_trade()) }
+
+            // GT4: All 4 Pillars Combined — Crowded/Panic + Post-Sweep Entry + Invalidation SL + Minimax Sizing
+            if cs.crowded_long || cs.crowded_short {
+                trades.push(find_post_sweep_entry(bars, inds, end_idx, ds.end_idx, ds.or_high, ds.or_low, cs.crowded_long, 2.0, 0.8, 0.20))
+            } else { trades.push(empty_trade()) }
+
+            // GT5: Pillar 1+2 — Fade Crowded Retail Longs Only (with weak upper close <=0.55)
+            if cs.crowded_long && cs.close_pos <= 0.55 {
+                let mm = compute_minimax_risk(c0945, ds.or_high, false, 2.0, 1.0)
+                trades.push(run_from_bar(bars, inds, end_idx, ds.end_idx, false, mm.stop_price, mm.size_mult, 1.8, 0.8, 0.20, false))
+            } else { trades.push(empty_trade()) }
+
+            let any_valid = false
+            for t in trades { if t.valid { any_valid = true; break } }
+            if any_valid {
+                all_rows.push(SignalRow {
+                    date: dstr, day_ord: 0, symbol: sym.clone(),
+                    pct_chg: pct, rvol: rvol, close_pos: cs.close_pos,
+                    pv_label: pv_zone_label(is_up, cs.pv_zone),
+                    trades: move trades,
+                })
+            }
+        }
+    }
+
+    let all_dates: Vec<str> = Vec.new()
+    for d in all_dates_set.items_view() { all_dates.push(d.clone()) }
+    all_dates.sort()
+    let total_days = all_dates.len()
+    let dmap: Map<str, u64> = Map.new()
+    for di in 0..total_days { dmap.insert(all_dates[di].clone(), di) }
+
+    let day_buckets: Vec<Vec<u64>> = Vec.with_capacity(total_days)
+    for _ in 0..total_days { day_buckets.push(Vec.new()) }
+    for ri in 0..all_rows.len() {
+        let di = dmap.lookup(all_rows[ri].date) ?? 0
+        all_rows[ri].day_ord = di
+        day_buckets[di].push(ri)
+    }
+    // Neutral |pct_chg| descending sort across combined Long+Short candidates (Rule 16)
+    for di in 0..total_days {
+        let b: Vec<u64> = Vec.with_capacity(day_buckets[di].len())
+        for ri in day_buckets[di] { b.push(ri) }
+        for a in 0..b.len() {
+            let best = a
+            for k in (a + 1)..b.len() {
+                if fabs(all_rows[b[k]].pct_chg) > fabs(all_rows[b[best]].pct_chg) { best = k }
+            }
+            if best != a { let tmp = b[a]; b[a] = b[best]; b[best] = tmp }
+        }
+        day_buckets[di] = move b
+    }
+
+    let ids = ["GT0_BASELINE_CONT", "GT1_CROWD_FADE_ALL", "GT2_PRISONER_FADE", "GT3_POST_SWEEP", "GT4_FULL_4PILLARS", "GT5_FADE_CROWD_LONG"]
+    let labels = [
+        "Crowd-Follow 09:45|RVol>=2.0|EMA+ST|SL1.0_ST",
+        "P1 Crowd Fade|pct>=2%|RVol>=2|InvalSL1.5_TP1.5",
+        "P3 Prisoner Dilemma Fade|WickRej|InvalSL2.0_BE0.8_TP2.0",
+        "P4 Post-Sweep 09:45-11:00|InvalSL2.0_BE0.8_TP1.8",
+        "ALL 4 Pillars|Crowd+PostSweep+InvalSL+Minimax",
+        "P1+P2 Fade Crowded Long|close_pos<=0.55|SL2.0_BE0.8_TP1.8",
+    ]
+
+    let csv = "strategy,rules,trades,active_days,wr06_pct,wr11_pct,sum06_pct,sum11_pct,minimax_sum11_pct,pf06,pf11,slot10_dd06_pct,slot10_dd11_pct,worst11_pct,pos_d06,neg_d06,pos_d11,neg_d11,no_tr_days,pos_pct06,pos_pct11,max_ws11,max_ls11\n"
+    let best_si: u64 = 0; let best_pf11 = -1.0
+    for si in 0..6 {
+        let st = eval_strategy(all_rows, day_buckets, si, ids[si].clone(), labels[si].clone())
+        let wr06 = pct_of(st.wins06, st.trades); let wr11 = pct_of(st.wins11, st.trades)
+        let pf06 = pf_of(st.gw06, st.gl06); let pf11 = pf_of(st.gw11, st.gl11)
+        let pd06 = pct_of(st.pos_d06, st.active_days); let pd11 = pct_of(st.pos_d11, st.active_days)
+        csv.push("${st.id},${st.label},${st.trades},${st.active_days},${fmt2(wr06)},${fmt2(wr11)},${fmt2(st.sum06)},${fmt2(st.sum11)},${fmt2(st.w_sum11)},${fmt2(pf06)},${fmt2(pf11)},${fmt2(st.dd06)},${fmt2(st.dd11)},${fmt2(st.worst11)},${st.pos_d06},${st.neg_d06},${st.pos_d11},${st.neg_d11},${st.no_tr},${fmt2(pd06)},${fmt2(pd11)},${st.max_ws11},${st.max_ls11}\n")
+        if st.trades >= 100 && pf11 > best_pf11 { best_pf11 = pf11; best_si = si }
+    }
+    std.sys.write_text("reports/gt_comparison.csv", csv)?
+    let n_best = dump_trades(all_rows, day_buckets, best_si, "reports/gt_best_trades.csv", "reports/gt_best_latest_50_trades.csv")?
+    std.sys.Stdio.write_out("LOADED=${loaded} DAYS=${total_days} SIGNALS=${all_rows.len()} BEST=${ids[best_si]} PF11=${fmt2(best_pf11)} TRADES=${n_best}\n")?
+}
+
+test "game theory crowd and minimax math" {
+    let pv = compute_pivots(105.0, 95.0, 100.0)
+    let cs = eval_crowd_state(2.5, 2.8, 110.0, 102.0, 105.5, pv)
+    assert cs.crowded_long
+    assert cs.prisoner_short_fade
+    let mm = compute_minimax_risk(100.0, 101.5, false, 2.0, 1.0)
+    assert mm.size_mult > 0.34
+    assert mm.size_mult <= 1.0
+}
