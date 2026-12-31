@@ -38,11 +38,32 @@ export COMMANDCODE_API_KEY="<your_commandcode_key>"
 python -m ema_channel desk --provider commandcode --model deepseek/deepseek-v4.1-flash --news-source upstox --top 10 --pool 25 --capital 100000 --risk-pct 1.0
 ```
 
-## Antigravity AI Visual Confirmation Skill
-A workspace-scoped Antigravity skill is included at `.agents/skills/ema-channel-visual-confirm/SKILL.md`. Ask the Antigravity agent to visually confirm scan signals or backtest trades and it will review `output/chart_data.json` against the structured checklist and generate an interactive HTML report.
+## Antigravity AI Skills
+- `.agents/skills/ema-channel-visual-confirm/SKILL.md` — Visually confirm scan signals or backtest trades from `output/chart_data.json` against the structured checklist and generate an interactive HTML report.
+- `.agents/skills/blood-upstox-backtest/SKILL.md` — Verified **Blood `v0.0.28`** compiler/lint workflow, **Upstox V3** historical API conventions, and standard backtest deliverables.
+
+## Project Rules (17 Mandatory Rules)
+See [AGENTS.md](AGENTS.md) for the full normative rules. Summary:
+1. **Language**: Code in **Blood** (`https://github.com/anomalyco/blood`).
+2. **Universe**: **Nifty 500** stocks priced **₹300–₹3,000**.
+3. **Data Source**: **Upstox V3** via `UPSTOX_ACCESS_TOKEN` (stored locally at `~/.config/upstox/token`, mode `600`; never print/commit).
+4. **Max Positions**: Max **10 concurrent open positions**.
+5. **Timeframe & History**: **5-minute (`5m`) candles**, minimum **3 months** OHLCV history.
+6. **Backtest Deliverable**: CSV of at least the **latest 50 trades**.
+7. **Documentation**: Keep docs accurate across the codebase.
+8. **Auto-Commit**: Commit changes automatically (never commit secrets/tokens).
+9. **Best Results to Docs & GitHub**: Record best results in `reports/BEST_RESULTS.md` & `README.md`, commit, and push to `origin`.
+10. **Daily Win/Loss Reporting**: Always report **positive**, **negative**, and **no-trade** days, `% positive days`, and max win/loss streaks.
+11. **Optimization Goal**: Jointly optimize for **maximum profit**, **minimum loss**, and **maximum positive trading days**.
+12. **No Over-Filtering / Overfitting**: Prefer simple, robust rules validated on full history and OOS data.
+13. **Ultimate Goal**: Reach a **75%+ win rate**.
+14. **Slot Utilization**: Generate enough trades to meaningfully utilize **5 or 10 concurrent slots**.
+15. **Document Every Edge**: Document every strategy/variant showing positive net return, `PF > 1`, and/or OOS consistency.
+16. **Backtest Integrity & Anti-Bias**: Neutral `|pct_chg|` daily ranking before slot caps, gap-aware SL fills, active SL checked before arming profit locks, exclude `15:30`/`15:35` candles, prior completed `1H`/`1D` bars, distinct `R1–R3` vs `S1–S3` labels.
+17. **Dual-Cost Reporting**: Report results at both **`0.06%` RT** model cost and realistic **`0.11%` RT** (`₹55` on a `₹50,000` slot).
 
 ## Blood Nifty 500 Scanner (`blood_scanner/`)
-Per [AGENTS.md](AGENTS.md), new development uses **Blood** (`v0.0.28`, pure `std`) on **Nifty 500** stocks priced **₹300–₹3,000** using **Upstox V3 `5m` OHLCV** data (3.5 months cached in `data/cache/upstox_5m/`).
+Per [AGENTS.md](AGENTS.md), new development uses **Blood** (`v0.0.28`, pure `std`) on **Nifty 500** stocks priced **₹300–₹3,000** using **Upstox V3 `5m` OHLCV** data (~13.5 months cached in `data/cache/upstox_5m/`).
 
 See [blood_scanner/README.md](blood_scanner/README.md) for methodology, build instructions, and signal definitions.
 
