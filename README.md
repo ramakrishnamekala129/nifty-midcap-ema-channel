@@ -42,7 +42,7 @@ python -m ema_channel desk --provider commandcode --model deepseek/deepseek-v4.1
 - `.agents/skills/ema-channel-visual-confirm/SKILL.md` — Visually confirm scan signals or backtest trades from `output/chart_data.json` against the structured checklist and generate an interactive HTML report.
 - `.agents/skills/blood-upstox-backtest/SKILL.md` — Verified **Blood `v0.0.28`** compiler/lint workflow, **Upstox V3** historical API conventions, and standard backtest deliverables.
 
-## Project Rules (17 Mandatory Rules)
+## Project Rules (18 Mandatory Rules)
 See [AGENTS.md](AGENTS.md) for the full normative rules. Summary:
 1. **Language**: Code in **Blood** (`https://github.com/anomalyco/blood`).
 2. **Universe**: **Nifty 500** stocks priced **₹300–₹3,000**.
@@ -61,6 +61,7 @@ See [AGENTS.md](AGENTS.md) for the full normative rules. Summary:
 15. **Document Every Edge**: Document every strategy/variant showing positive net return, `PF > 1`, and/or OOS consistency.
 16. **Backtest Integrity & Anti-Bias**: Neutral `|pct_chg|` daily ranking before slot caps, gap-aware SL fills, active SL checked before arming profit locks, exclude `15:30`/`15:35` candles, prior completed `1H`/`1D` bars, distinct `R1–R3` vs `S1–S3` labels.
 17. **Dual-Cost Reporting**: Report results at both **`0.06%` RT** model cost and realistic **`0.11%` RT** (`₹55` on a `₹50,000` slot).
+18. **Backtest Validation Gate (`VALIDATION_RULES`)**: Require `min_trades >= 300`, positive net expectancy after costs, preferred `PF >= 1.5`, bootstrap `95%` CI lower > 0, Monte Carlo 95th-pct DD, preferred Sharpe `>= 1.5` / DSR `>= 0.95` / PBO `<= 0.20`, `1.5×` cost & slippage stress tests, 1-bar delay & neighbouring parameter checks, chronological OOS (`PF >= 1.2`) + walk-forward + untouched holdout, `>= 8` weeks paper trading, and hard-reject lookahead/leakage/negative WFA/excessive DD/holdout contamination.
 
 ## Blood Nifty 500 Scanner (`blood_scanner/`)
 Per [AGENTS.md](AGENTS.md), new development uses **Blood** (`v0.0.28`, pure `std`) on **Nifty 500** stocks priced **₹300–₹3,000** using **Upstox V3 `5m` OHLCV** data (~13.5 months cached in `data/cache/upstox_5m/`).

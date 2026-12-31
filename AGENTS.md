@@ -19,3 +19,62 @@ This file defines mandatory rules for working in this repository. All agents and
 15. **Document Every Strategy With Edge**: Whenever any strategy or variant produces a genuine edge (positive net return after costs, profit factor > 1, and/or OOS consistency), document it clearly in the codebase docs (e.g., `reports/BEST_RESULTS.md` and relevant package READMEs) with its exact rules, metrics, daily win/loss counts, caveats, and CSV trade log path.
 16. **Backtest Integrity & Anti-Bias Checks**: Rank combined Long+Short candidates neutrally (e.g., by `|pct_chg|` descending) before enforcing daily slot caps (never fill all Longs before Shorts). Use gap-aware conservative stop-loss fills (`min(sl, open)` long / `max(sl, open)` short), check active SL before arming breakeven/profit-lock stops for *subsequent* bars, exclude `15:30`/`15:35` zero-volume/auction candles, use strictly prior completed `1H`/`1D` bars for higher-timeframe filters, and label Long (`R1–R3`) vs Short (`S1–S3`) pivot zones distinctly.
 17. **Dual-Cost Reporting (Retail Brokerage Reality)**: Whenever evaluating net profit, win rate, or positive trading days, report results at **both** the baseline model cost (`0.06%` RT) **and** realistic Indian retail intraday brokerage/taxes (e.g., `0.11%` RT / `₹55` on a `₹50,000` slot), and note how flat per-order fees affect small slots or tight breakeven locks.
+18. **Backtest Validation Gate (`VALIDATION_RULES`)**: Every strategy candidate promoted for live or paper trading must be evaluated against the following mandatory validation rules and hard-rejection criteria:
+
+```python
+VALIDATION_RULES = {
+    "backtest": {
+        "min_trades": 300,
+        "min_expectancy": 0,
+        "preferred_profit_factor": 1.5,
+        "net_profit_after_costs": True,
+        "max_drawdown_within_limit": True,
+        "no_lookahead_bias": True,
+        "no_survivorship_bias": True,
+    },
+
+    "statistics": {
+        "bootstrap_confidence": 0.95,
+        "bootstrap_expectancy_ci_lower_gt_zero": True,
+        "monte_carlo_drawdown_percentile": 95,
+        "preferred_sharpe": 1.5,
+        "deflated_sharpe_significance": 0.95,
+        "preferred_pbo_max": 0.20,
+    },
+
+    "robustness": {
+        "cost_multiplier": 1.5,
+        "slippage_multiplier": 1.5,
+        "test_neighbouring_parameters": True,
+        "test_multiple_regimes": True,
+        "test_one_bar_delay": True,
+        "check_trade_concentration": True,
+    },
+
+    "out_of_sample": {
+        "chronological_split": True,
+        "min_oos_expectancy": 0,
+        "preferred_oos_profit_factor": 1.2,
+        "walk_forward_required": True,
+        "untouched_holdout_required": True,
+    },
+
+    "live": {
+        "minimum_paper_trading_weeks": 8,
+        "verify_execution_costs": True,
+        "verify_signal_consistency": True,
+        "risk_limits_required": True,
+    },
+
+    "hard_rejection": [
+        "lookahead_bias",
+        "data_leakage",
+        "negative_net_expectancy",
+        "negative_walk_forward_expectancy",
+        "excessive_drawdown",
+        "unrealistic_execution",
+        "holdout_contamination",
+    ]
+}
+```
+
