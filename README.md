@@ -126,6 +126,28 @@ See [blood_multiday_pm/README.md](blood_multiday_pm/README.md) for the mark-to-m
 - `reports/pm_10y_monthly.csv` — Complete **120-month (`2017-01` to `2026-12`)** breakdown
 - `reports/pm_10y_best_trades.csv` / `reports/pm_10y_best_latest_50_trades.csv` — Full **497 trades** (+ latest **50**) of `PM2_RS_MOM_126D`
 
+## OHLCV Market Data Cache (`origin/ohlcv-data`)
+The complete **Upstox V3** database for **304 Nifty 500 stocks (₹300–₹3,000)** is stored on the orphan branch `ohlcv-data` (keeping `main` lightweight; all chunks `<= 45 MB`):
+- `upstox_5m_5y_304stocks.tar.gz.part_00..06` (`307 MB` total) — 5Y `5m` OHLCV (`2022-01` to `2026-12`, `1.2 GB` uncompressed)
+- `upstox_1d_10y_304stocks.tar.gz` (`9.9 MB`) — 10.5Y `1D` OHLCV (`2016-06` to `2026-12`, `304` stocks + `NIFTY_50` + `nifty500_manifest.csv`)
+- `nse_indices_5y_1d_1h.tar.gz` (`2.5 MB`) — 17 NSE sector indices (`1D` & `1H`, `2021-10` to `2026-12`)
+- `SHA256SUMS.txt` — Integrity checksums
+
+Restore locally into `data/cache/`:
+```bash
+git fetch origin ohlcv-data
+git worktree add /tmp/ohlcv_dl origin/ohlcv-data
+mkdir -p data/cache
+cat /tmp/ohlcv_dl/upstox_5m_5y_304stocks.tar.gz.part_* > /tmp/upstox_5m_5y_304stocks.tar.gz
+(cd /tmp && sha256sum -c /tmp/ohlcv_dl/SHA256SUMS.txt --ignore-missing)
+tar -xzf /tmp/upstox_5m_5y_304stocks.tar.gz -C data/cache
+tar -xzf /tmp/ohlcv_dl/upstox_1d_10y_304stocks.tar.gz -C data/cache
+tar -xzf /tmp/ohlcv_dl/nse_indices_5y_1d_1h.tar.gz -C data/cache
+git worktree remove /tmp/ohlcv_dl
+rm -f /tmp/upstox_5m_5y_304stocks.tar.gz
+```
+
+
 
 
 
