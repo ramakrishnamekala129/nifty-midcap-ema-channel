@@ -200,3 +200,26 @@ True mark-to-market **10-slot** portfolio backtest across **304 / 304 Nifty 500 
 
 
 
+
+---
+
+## 5-Year Floor Pivot (`R1–R3`) + Time-of-Day `RVol` & `VWAP` Screening Study (`blood_pivot_rvol_scan/`)
+
+Evaluated across **all `500 / 500` Nifty 500 stocks** (`2022-02-01` to `2026-12-30`, `1,215` trading days, **`208,624` `close > R1/R2/R3` events**; *current* list used retroactively — survivorship bias `WARN`). Full docs: [blood_pivot_rvol_scan/README.md](../blood_pivot_rvol_scan/README.md), [PIVOT_RVOL_5Y_500STOCKS_REPORT.md](PIVOT_RVOL_5Y_500STOCKS_REPORT.md), and 5-page PDF [STRATEGIES_AND_RVOL_5Y_500STOCKS_REPORT.pdf](STRATEGIES_AND_RVOL_5Y_500STOCKS_REPORT.pdf).
+
+### Controlled `RVol` Ablation (`n = 208,624`)
+- `< 1.0x` (Quiet, `n=116,193`): `HMLM` (`MFE >= +2%`, `MAE >= -1%`) = **`16.7%`**, Med MFE/MAE `+0.92% / -0.66%`, EOD (`0.06%`) `-0.208%` (`PF 0.67`)
+- `>= 1.5x` (High/`T1`, `n=62,733`): `HMLM` = **`44.6%`** (**2.7× lift**), Med MFE/MAE `+2.24% / -0.52%`, EOD (`0.06%`) `-0.111%` (`PF 0.88`)
+- `>= 3.0x` (Extreme, `n=18,675`): `HMLM` = **`47.1%`**, Med MFE/MAE `+2.69% / -0.62%`, EOD (`0.06%`) `-0.226%` (`PF 0.81`)
+
+### Realized Risk-to-Reward (`T1`, `n = 62,572`) & Rule 18 Verdict
+| Exit Rule | R:R (`0.00%`) | Gross `PF` / Exp | `0.06%` RT `PF` / Exp | `0.11%` RT `PF` / Exp |
+|---|---:|---:|---:|---:|
+| `2 consec Closes < VWAP` | `1.92 : 1` | **`1.07`** / **`+0.038%`** | `0.96` / `-0.022%` | `0.88` / `-0.072%` |
+| `1st Close < VWAP` | `2.01 : 1` | **`1.07`** / **`+0.033%`** | `0.95` / `-0.027%` | `0.86` / `-0.077%` |
+| `Fixed -1.0% SL` (gap-aware) | `2.11 : 1` | `1.03` / `+0.016%` | `0.93` / `-0.044%` | `0.86` / `-0.094%` |
+| `1st Close < Touch Pivot` | `3.02 : 1` | `1.00` / `+0.001%` | `0.90` / `-0.059%` | `0.83` / `-0.109%` |
+| `EOD (15:25 close)` | `1.19 : 1` | `0.94` / `-0.049%` | `0.88` / `-0.109%` | `0.83` / `-0.159%` |
+
+- **Verdict (`Rule 18`):** **REJECTED** for blind `close > R1/R2/R3` breakout buying (`0.06%` 10-slot `-368.0%`, DD `-369.8%`, `39.2%` pos days; `0.11%` `-428.5%`; `0.165%` `1.5×` stress `-495.1%`). Keep `Cum RVol >= 1.5x` strictly as a **volatility/mover screener**.
+- CSVs: [pivot_rvol_5y_500stocks_summary.csv](pivot_rvol_5y_500stocks_summary.csv), [pivot_rvol_5y_500stocks_latest_50_trades.csv](pivot_rvol_5y_500stocks_latest_50_trades.csv).
