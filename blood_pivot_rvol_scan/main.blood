@@ -416,9 +416,9 @@ pub fn analyze_symbol(
             peak_bv_hhmm = b.hhmm
         }
 
-        if t1_idx < 0 && b.high >= pv.r1 { t1_idx = k.to_i64() }
-        if t2_idx < 0 && b.high >= pv.r2 { t2_idx = k.to_i64() }
-        if t3_idx < 0 && b.high >= pv.r3 { t3_idx = k.to_i64() }
+        if t1_idx < 0 && b.close > pv.r1 { t1_idx = k.to_i64() }
+        if t2_idx < 0 && b.close > pv.r2 { t2_idx = k.to_i64() }
+        if t3_idx < 0 && b.close > pv.r3 { t3_idx = k.to_i64() }
 
         k = k + 1
     }
