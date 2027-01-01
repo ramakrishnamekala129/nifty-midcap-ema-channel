@@ -158,3 +158,4 @@ Native Blood `v0.0.28` scanner for `2026-12-30` across the **304** cached Nifty 
 - CSVs: `reports/pivot_rvol_2026-12-30_table1.csv` (`n=48`), `reports/pivot_rvol_2026-12-30_table2.csv` (`n=35`), `reports/pivot_rvol_2026-12-30_fade_timeline.csv` (`n=11`), `reports/pivot_rvol_2026-12-30_exits.csv`
 - **1-Month Report (`2026-12-01` to `2026-12-30`, 21 days, `close > R1/R2/R3`):** [reports/PIVOT_RVOL_1M_REPORT_DEC2026.md](reports/PIVOT_RVOL_1M_REPORT_DEC2026.md)
   - CSVs: `reports/pivot_rvol_1m_dec2026_all.csv` (`T1=557`, `T2=116`), `reports/pivot_rvol_1m_dec2026_latest_50_trades.csv`
+- **PDF Strategies & RVol Screening Report:** [reports/STRATEGIES_AND_RVOL_REPORT_DEC2026.pdf](reports/STRATEGIES_AND_RVOL_REPORT_DEC2026.pdf) (why it failed, initial liking, controlled RVol vs No-RVol ablation across `2,044` events)
