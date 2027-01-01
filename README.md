@@ -164,3 +164,7 @@ Native Blood `v0.0.28` scanner for `2026-12-30` across the **304** cached Nifty 
 - **PDF Strategies & RVol Screening Report:** [reports/STRATEGIES_AND_RVOL_REPORT_DEC2026.pdf](reports/STRATEGIES_AND_RVOL_REPORT_DEC2026.pdf) (why it failed, initial liking, controlled RVol vs No-RVol ablation across `2,044` events)
 - **6-Month Report (`2026-07-01` to `2026-12-30`, 126 days, `13,592` events):** [reports/PIVOT_RVOL_6M_REPORT_H2_2026.md](reports/PIVOT_RVOL_6M_REPORT_H2_2026.md) | PDF: [reports/STRATEGIES_AND_RVOL_6M_REPORT_H2_2026.pdf](reports/STRATEGIES_AND_RVOL_6M_REPORT_H2_2026.pdf)
   - CSVs: `reports/pivot_rvol_6m_h2_2026_all.csv` (`T1=4,035`, `T2=641`, `T3_ctrl=8,916`), `reports/pivot_rvol_6m_h2_2026_latest_50_trades.csv`
+- **5-Year Complete Nifty 500 Report (`2022-02-01` to `2026-12-30`, 500/500 stocks, 1,215 days, `208,624` events):**
+  - PDF (4 pages, glossary/legends, cost tiers, charts, Rule 18 audit): [reports/STRATEGIES_AND_RVOL_5Y_500STOCKS_REPORT.pdf](reports/STRATEGIES_AND_RVOL_5Y_500STOCKS_REPORT.pdf)
+  - Markdown: [reports/PIVOT_RVOL_5Y_500STOCKS_REPORT.md](reports/PIVOT_RVOL_5Y_500STOCKS_REPORT.md)
+  - CSVs: `reports/pivot_rvol_5y_500stocks_summary.csv`, `reports/pivot_rvol_5y_500stocks_latest_50_trades.csv`
