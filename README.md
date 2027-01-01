@@ -151,3 +151,8 @@ rm -f /tmp/upstox_5m_5y_304stocks.tar.gz
 
 
 
+
+### Single-Day Floor Pivot (R1–R3) + Time-of-Day RVol & VWAP Scan (`blood_pivot_rvol_scan/`)
+Native Blood `v0.0.28` scanner for `2026-12-30` across the **304** cached Nifty 500 stocks (₹300–₹3,000; 196 missing from cache):
+- Report: [reports/PIVOT_RVOL_SCAN_2026-12-30.md](reports/PIVOT_RVOL_SCAN_2026-12-30.md)
+- CSVs: `reports/pivot_rvol_2026-12-30_table1.csv` (`n=48`), `reports/pivot_rvol_2026-12-30_table2.csv` (`n=35`), `reports/pivot_rvol_2026-12-30_fade_timeline.csv` (`n=11`), `reports/pivot_rvol_2026-12-30_exits.csv`

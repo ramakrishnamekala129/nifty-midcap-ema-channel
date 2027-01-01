@@ -1,0 +1,850 @@
+namespace blood_pivot_rvol_scan
+
+// ============================================================================
+// Nifty 500 Single-Day Floor Pivot (R1-R3) + Time-of-Day RVol + VWAP Scanner
+// ============================================================================
+// Strictly causal T-1 Standard Floor Pivots (PP, R1, R2, R3) from the prior
+// full trading day (>= 70 regular-session 5m bars, 09:15-15:25 IST).
+// 20-prior-trading-day time-of-day matched volume baseline (excluding <70 bar days).
+// Note: Default target date is "2026-12-30".
+
+@derive(Copy)
+pub struct Bar {
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    pub volume: f64,
+    pub day_id: u64,
+    pub slot: u64,
+    pub hhmm: u64,
+}
+
+pub struct DaySpan {
+    pub day_id: u64,
+    pub date_str: str,
+    pub start_idx: u64,
+    pub end_idx: u64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    pub total_vol: f64,
+}
+
+@derive(Copy)
+pub struct Pivots {
+    pub pp: f64,
+    pub r1: f64,
+    pub r2: f64,
+    pub r3: f64,
+}
+
+pub struct ScanRow {
+    pub symbol: str,
+    pub table_id: i64,          // 1 or 2
+    pub highest_lvl: str,       // R1, R2, R3
+    pub full_day_val_cr: f64,
+    pub touch_lvl: str,         // R1, R2, R3
+    pub touch_level_px: f64,
+    pub touch_time: str,
+    pub touch_hhmm: u64,
+    pub touch_slot_idx: u64,
+    pub touch_cum_rvol: f64,
+    pub touch_bar_rvol: f64,
+    pub cum_val_at_touch_cr: f64,
+    pub touch_bar_val_cr: f64,
+    pub peak_bar_val_cr: f64,
+    pub peak_bar_time: str,
+    pub eod_rvol: f64,
+    pub day_pct_chg: f64,
+    pub has_r1: bool,
+    pub r1_touch_time: str,
+    pub r1_mfe: f64,
+    pub r1_mae: f64,
+    pub has_r1_post: bool,
+    pub r1_to_close: f64,
+    pub has_r2: bool,
+    pub r2_touch_time: str,
+    pub r2_mfe: f64,
+    pub r2_mae: f64,
+    pub has_r2_post: bool,
+    pub r2_to_close: f64,
+    pub has_r3: bool,
+    pub r3_touch_time: str,
+    pub range_0915_pct: f64,
+    pub range_0915_gt1: str,    // YES / NO
+    pub vwap_at_touch: f64,
+    pub touch_close_vs_vwap: f64,
+    pub first_lt_vwap_time: str, // "HH:MM" or "NEVER"
+    pub first_lt_vwap_hhmm: u64, // 9999 if NEVER
+    pub vwap_hold_pct: f64,
+    pub eod_close_vs_vwap: f64,
+    pub entry_px: f64,
+    pub eod_close: f64,
+    pub t1_close: f64,
+    pub r1_px: f64,
+    pub r2_px: f64,
+    pub r3_px: f64,
+    // Causal exits (entry = touch bar close, gross %)
+    pub exit_eod: f64,
+    pub exit_sl1: f64,
+    pub exit_lt_pivot: f64,
+    pub exit_lt_vwap1: f64,
+    pub exit_lt_vwap2: f64,
+    // Fade timeline fields (for Table 1 with eod_rvol < 1.5)
+    pub peak_cum_rvol: f64,
+    pub peak_cum_rvol_time: str,
+    pub first_dec_time: str,
+    pub first_dec_rvol: f64,
+    pub first_lt15_time: str,
+    pub first_lt15_hhmm: u64,
+    pub first_lt15_rvol: f64,
+    pub mins_ge_150: u64,
+    pub reclaimed_150: str,     // YES / NO
+    pub px_at_lt15_vs_r1: f64,
+    pub lt15_to_close: f64,
+    pub has_lt15: bool,
+    pub zero_vol_bars: u64,
+}
+
+pub fn parse_hhmm(time_part: str) -> u64 {
+    if time_part.len() < 5 {
+        return 0
+    }
+    let hh = std.num.parse_u64(time_part[0..2]) ?? 0
+    let mm = std.num.parse_u64(time_part[3..5]) ?? 0
+    hh * 100 + mm
+}
+
+pub fn hhmm_to_slot(hhmm: u64) -> u64 {
+    let hh = hhmm / 100
+    let mm = hhmm % 100
+    let mins = hh * 60 + mm
+    if mins < 555 {
+        0
+    } else {
+        let s = (mins - 555) / 5
+        if s > 74 { 74 } else { s }
+    }
+}
+
+pub fn fmt_hhmm(hhmm: u64) -> str {
+    let hh = hhmm / 100
+    let mm = hhmm % 100
+    let hs = if hh < 10 { "0${hh}" } else { "${hh}" }
+    let ms = if mm < 10 { "0${mm}" } else { "${mm}" }
+    "${hs}:${ms}"
+}
+
+pub fn fmt2(x: f64) -> str {
+    std.text.fmt_f64_fixed(x, 2)
+}
+
+pub fn fmt3(x: f64) -> str {
+    std.text.fmt_f64_fixed(x, 3)
+}
+
+pub fn fmt_opt(has: bool, x: f64) -> str {
+    if has { fmt2(x) } else { "N/A" }
+}
+
+pub fn compute_pivots(prev_h: f64, prev_l: f64, prev_c: f64) -> Pivots {
+    let pp = (prev_h + prev_l + prev_c) / 3.0
+    Pivots {
+        pp: pp,
+        r1: 2.0 * pp - prev_l,
+        r2: pp + (prev_h - prev_l),
+        r3: prev_h + 2.0 * (pp - prev_l),
+    }
+}
+
+pub fn cmp_row_val_desc(a: ScanRow, b: ScanRow) -> Ordering {
+    if a.full_day_val_cr > b.full_day_val_cr {
+        .Less
+    } else if a.full_day_val_cr < b.full_day_val_cr {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+pub fn parse_bars_filtered(text: str, min_date: str, max_date: str) -> (Vec<Bar>, Vec<str>) {
+    let bars: Vec<Bar> = Vec.with_capacity(4000)
+    let id_to_date: Vec<str> = Vec.new()
+    let date_to_id: Map<str, u64> = Map.new()
+
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.len() < 16 {
+            continue
+        }
+        let dstr = trimmed[0..10]
+        if dstr < min_date || dstr > max_date {
+            continue
+        }
+        let cols = trimmed.split(",")
+        if cols.len() < 6 {
+            continue
+        }
+        let hhmm = parse_hhmm(trimmed[11..16])
+        if hhmm < 915 || hhmm > 1525 {
+            continue
+        }
+        let day_id: u64 = match date_to_id.lookup(dstr) {
+            .Some(id) => id,
+            .None => {
+                let nid = id_to_date.len()
+                let owned = dstr.clone()
+                date_to_id.insert(owned.clone(), nid)
+                id_to_date.push(owned)
+                nid
+            },
+        }
+        let o = std.num.parse_f64(cols[1]) ?? continue
+        let h = std.num.parse_f64(cols[2]) ?? continue
+        let l = std.num.parse_f64(cols[3]) ?? continue
+        let c = std.num.parse_f64(cols[4]) ?? continue
+        let v = std.num.parse_f64(cols[5]) ?? 0.0
+        bars.push(Bar {
+            open: o,
+            high: h,
+            low: l,
+            close: c,
+            volume: v,
+            day_id: day_id,
+            slot: hhmm_to_slot(hhmm),
+            hhmm: hhmm,
+        })
+    }
+    (bars, id_to_date)
+}
+
+pub fn build_day_spans(bars: [Bar], id_to_date: [str]) -> Vec<DaySpan> {
+    let spans: Vec<DaySpan> = Vec.new()
+    let n = bars.len()
+    if n == 0 {
+        return spans
+    }
+    let start: u64 = 0
+    let cur_id = bars[0].day_id
+    let dh = bars[0].high
+    let dl = bars[0].low
+    let dc = bars[0].close
+    let dv = bars[0].volume
+    let i: u64 = 1
+    while i < n {
+        let b = bars[i]
+        if b.day_id != cur_id {
+            spans.push(DaySpan {
+                day_id: cur_id,
+                date_str: id_to_date[cur_id].clone(),
+                start_idx: start,
+                end_idx: i,
+                high: dh,
+                low: dl,
+                close: dc,
+                total_vol: dv,
+            })
+            start = i
+            cur_id = b.day_id
+            dh = b.high
+            dl = b.low
+            dc = b.close
+            dv = b.volume
+        } else {
+            if b.high > dh { dh = b.high }
+            if b.low < dl { dl = b.low }
+            dc = b.close
+            dv = dv + b.volume
+        }
+        i = i + 1
+    }
+    spans.push(DaySpan {
+        day_id: cur_id,
+        date_str: id_to_date[cur_id].clone(),
+        start_idx: start,
+        end_idx: n,
+        high: dh,
+        low: dl,
+        close: dc,
+        total_vol: dv,
+    })
+    spans
+}
+
+pub fn load_symbols_from_nifty500(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(path)?
+    let out: Vec<str> = Vec.new()
+    let first = true
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        if first {
+            first = false
+            continue
+        }
+        let cols = trimmed.split(",")
+        if cols.len() >= 3 {
+            out.push(cols[2].trim().clone())
+        }
+    }
+    out
+}
+
+pub fn analyze_symbol(
+    sym: str,
+    bars: [Bar],
+    spans: [DaySpan],
+    target_date: str,
+) -> Option<ScanRow> {
+    let target_span_idx: i64 = -1
+    let valid_prior: Vec<u64> = Vec.new()
+    let si: u64 = 0
+    while si < spans.len() {
+        let sp = spans[si]
+        if sp.date_str == target_date {
+            target_span_idx = si.to_i64()
+        } else if sp.date_str < target_date {
+            let cnt = sp.end_idx - sp.start_idx
+            if cnt >= 70 {
+                valid_prior.push(si)
+            }
+        }
+        si = si + 1
+    }
+    if target_span_idx < 0 || valid_prior.len() < 20 {
+        return .None
+    }
+
+    let t_span = spans[target_span_idx.to_u64()]
+    let tn = t_span.end_idx - t_span.start_idx
+    if tn == 0 {
+        return .None
+    }
+
+    // T-1 pivots from the most recent valid prior full session
+    let prev_span = spans[valid_prior[valid_prior.len() - 1]]
+    let pv = compute_pivots(prev_span.high, prev_span.low, prev_span.close)
+    let t1_close = prev_span.close
+
+    // Build 20-day time-of-day matched baseline (slots 0..74)
+    let sum_bar_vol: Vec<f64> = Vec.with_capacity(75)
+    let sum_cum_vol: Vec<f64> = Vec.with_capacity(75)
+    let s: u64 = 0
+    while s < 75 {
+        sum_bar_vol.push(0.0)
+        sum_cum_vol.push(0.0)
+        s = s + 1
+    }
+    let sum_eod_vol: f64 = 0.0
+    let p_start = valid_prior.len() - 20
+    let pi = p_start
+    while pi < valid_prior.len() {
+        let dspan = spans[valid_prior[pi]]
+        sum_eod_vol = sum_eod_vol + dspan.total_vol
+        let day_slot_vol: Vec<f64> = Vec.with_capacity(75)
+        let z: u64 = 0
+        while z < 75 {
+            day_slot_vol.push(0.0)
+            z = z + 1
+        }
+        let bi = dspan.start_idx
+        while bi < dspan.end_idx {
+            let b = bars[bi]
+            day_slot_vol[b.slot] = day_slot_vol[b.slot] + b.volume
+            bi = bi + 1
+        }
+        let running_cum: f64 = 0.0
+        let sl: u64 = 0
+        while sl < 75 {
+            let sv = day_slot_vol[sl]
+            running_cum = running_cum + sv
+            sum_bar_vol[sl] = sum_bar_vol[sl] + sv
+            sum_cum_vol[sl] = sum_cum_vol[sl] + running_cum
+            sl = sl + 1
+        }
+        pi = pi + 1
+    }
+    let avg_eod_vol = sum_eod_vol / 20.0
+
+    // Walk target day bars
+    let t_cum_vol: Vec<f64> = Vec.with_capacity(tn)
+    let t_cum_pv: Vec<f64> = Vec.with_capacity(tn)
+    let t_vwap: Vec<f64> = Vec.with_capacity(tn)
+    let t_bar_val_cr: Vec<f64> = Vec.with_capacity(tn)
+    let t_cum_rvol: Vec<f64> = Vec.with_capacity(tn)
+    let t_bar_rvol: Vec<f64> = Vec.with_capacity(tn)
+
+    let run_v: f64 = 0.0
+    let run_pv: f64 = 0.0
+    let peak_bv_cr: f64 = 0.0
+    let peak_bv_hhmm: u64 = 0
+    let zero_vol_cnt: u64 = 0
+
+    let t1_idx: i64 = -1
+    let t2_idx: i64 = -1
+    let t3_idx: i64 = -1
+
+    let k: u64 = 0
+    while k < tn {
+        let b = bars[t_span.start_idx + k]
+        if b.volume <= 0.0 {
+            zero_vol_cnt = zero_vol_cnt + 1
+        }
+        let tp = (b.high + b.low + b.close) / 3.0
+        let pv_bar = tp * b.volume
+        let bv_cr = pv_bar / 10000000.0
+        run_v = run_v + b.volume
+        run_pv = run_pv + pv_bar
+        let vwap_k = if run_v > 0.0 { run_pv / run_v } else { b.close }
+        let avg_cv = sum_cum_vol[b.slot] / 20.0
+        let avg_bv = sum_bar_vol[b.slot] / 20.0
+        let crv = if avg_cv > 0.0 { run_v / avg_cv } else { 0.0 }
+        let brv = if avg_bv > 0.0 { b.volume / avg_bv } else { 0.0 }
+
+        t_cum_vol.push(run_v)
+        t_cum_pv.push(run_pv)
+        t_vwap.push(vwap_k)
+        t_bar_val_cr.push(bv_cr)
+        t_cum_rvol.push(crv)
+        t_bar_rvol.push(brv)
+
+        if bv_cr > peak_bv_cr {
+            peak_bv_cr = bv_cr
+            peak_bv_hhmm = b.hhmm
+        }
+
+        if t1_idx < 0 && b.high >= pv.r1 { t1_idx = k.to_i64() }
+        if t2_idx < 0 && b.high >= pv.r2 { t2_idx = k.to_i64() }
+        if t3_idx < 0 && b.high >= pv.r3 { t3_idx = k.to_i64() }
+
+        k = k + 1
+    }
+
+    if t1_idx < 0 && t2_idx < 0 && t3_idx < 0 {
+        return .None
+    }
+
+    let eod_rvol = if avg_eod_vol > 0.0 { run_v / avg_eod_vol } else { 0.0 }
+    let full_day_val_cr = run_pv / 10000000.0
+    let eod_close = bars[t_span.start_idx + tn - 1].close
+    let eod_vwap = t_vwap[tn - 1]
+    let day_pct_chg = (eod_close - t1_close) / t1_close * 100.0
+
+    let highest_lvl = if t3_idx >= 0 {
+        "R3"
+    } else if t2_idx >= 0 {
+        "R2"
+    } else {
+        "R1"
+    }
+
+    // Table 1: earliest first touch with Cum RVol >= 1.5 (tie-break R1 < R2 < R3)
+    let best_t1_idx: i64 = 999999
+    let best_t1_rank: i64 = 9
+    if t1_idx >= 0 && t_cum_rvol[t1_idx.to_u64()] >= 1.5 {
+        best_t1_idx = t1_idx
+        best_t1_rank = 1
+    }
+    if t2_idx >= 0 && t_cum_rvol[t2_idx.to_u64()] >= 1.5 {
+        if t2_idx < best_t1_idx || (t2_idx == best_t1_idx && 2 < best_t1_rank) {
+            best_t1_idx = t2_idx
+            best_t1_rank = 2
+        }
+    }
+    if t3_idx >= 0 && t_cum_rvol[t3_idx.to_u64()] >= 1.5 {
+        if t3_idx < best_t1_idx || (t3_idx == best_t1_idx && 3 < best_t1_rank) {
+            best_t1_idx = t3_idx
+            best_t1_rank = 3
+        }
+    }
+
+    let table_id: i64 = 0
+    let q_idx: u64 = 0
+    let q_rank: i64 = 0
+
+    if best_t1_rank < 9 {
+        table_id = 1
+        q_idx = best_t1_idx.to_u64()
+        q_rank = best_t1_rank
+    } else if eod_rvol >= 1.5 {
+        table_id = 2
+        let earliest: i64 = 999999
+        let erank: i64 = 9
+        if t1_idx >= 0 {
+            earliest = t1_idx
+            erank = 1
+        }
+        if t2_idx >= 0 && (t2_idx < earliest || (t2_idx == earliest && 2 < erank)) {
+            earliest = t2_idx
+            erank = 2
+        }
+        if t3_idx >= 0 && (t3_idx < earliest || (t3_idx == earliest && 3 < erank)) {
+            earliest = t3_idx
+            erank = 3
+        }
+        q_idx = earliest.to_u64()
+        q_rank = erank
+    } else {
+        return .None
+    }
+
+    let touch_lvl = if q_rank == 1 {
+        "R1"
+    } else if q_rank == 2 {
+        "R2"
+    } else {
+        "R3"
+    }
+    let touch_level_px = if q_rank == 1 {
+        pv.r1
+    } else if q_rank == 2 {
+        pv.r2
+    } else {
+        pv.r3
+    }
+
+    let qbar = bars[t_span.start_idx + q_idx]
+    let touch_time = fmt_hhmm(qbar.hhmm)
+    let entry_px = qbar.close
+    let vwap_at_touch = t_vwap[q_idx]
+    let touch_close_vs_vwap = (entry_px - vwap_at_touch) / vwap_at_touch * 100.0
+    let eod_close_vs_vwap = (eod_close - eod_vwap) / eod_vwap * 100.0
+
+    // First 5m candle (09:15) range %
+    let b0 = bars[t_span.start_idx]
+    let range_0915_pct = if b0.low > 0.0 { (b0.high - b0.low) / b0.low * 100.0 } else { 0.0 }
+    let range_0915_gt1 = if range_0915_pct > 1.0 { "YES" } else { "NO" }
+
+    // Post-touch MFE/MAE from R1
+    let has_r1 = t1_idx >= 0
+    let r1_touch_time = "N/A"
+    let r1_mfe: f64 = 0.0
+    let r1_mae: f64 = 0.0
+    let has_r1_post = false
+    let r1_to_close: f64 = 0.0
+    if has_r1 {
+        let idx1 = t1_idx.to_u64()
+        r1_touch_time = fmt_hhmm(bars[t_span.start_idx + idx1].hhmm)
+        r1_to_close = (eod_close - pv.r1) / pv.r1 * 100.0
+        if idx1 + 1 < tn {
+            has_r1_post = true
+            let mx = bars[t_span.start_idx + idx1 + 1].high
+            let mn = bars[t_span.start_idx + idx1 + 1].low
+            let j = idx1 + 1
+            while j < tn {
+                let bj = bars[t_span.start_idx + j]
+                if bj.high > mx { mx = bj.high }
+                if bj.low < mn { mn = bj.low }
+                j = j + 1
+            }
+            r1_mfe = (mx - pv.r1) / pv.r1 * 100.0
+            r1_mae = (mn - pv.r1) / pv.r1 * 100.0
+        }
+    }
+
+    // Post-touch MFE/MAE from R2
+    let has_r2 = t2_idx >= 0
+    let r2_touch_time = "N/A"
+    let r2_mfe: f64 = 0.0
+    let r2_mae: f64 = 0.0
+    let has_r2_post = false
+    let r2_to_close: f64 = 0.0
+    if has_r2 {
+        let idx2 = t2_idx.to_u64()
+        r2_touch_time = fmt_hhmm(bars[t_span.start_idx + idx2].hhmm)
+        r2_to_close = (eod_close - pv.r2) / pv.r2 * 100.0
+        if idx2 + 1 < tn {
+            has_r2_post = true
+            let mx = bars[t_span.start_idx + idx2 + 1].high
+            let mn = bars[t_span.start_idx + idx2 + 1].low
+            let j = idx2 + 1
+            while j < tn {
+                let bj = bars[t_span.start_idx + j]
+                if bj.high > mx { mx = bj.high }
+                if bj.low < mn { mn = bj.low }
+                j = j + 1
+            }
+            r2_mfe = (mx - pv.r2) / pv.r2 * 100.0
+            r2_mae = (mn - pv.r2) / pv.r2 * 100.0
+        }
+    }
+
+    let has_r3 = t3_idx >= 0
+    let r3_touch_time = if has_r3 {
+        fmt_hhmm(bars[t_span.start_idx + (t3_idx.to_u64())].hhmm)
+    } else {
+        "N/A"
+    }
+
+    // Post-touch VWAP & Causal Exits (strictly after q_idx)
+    let first_lt_vwap_time = "NEVER"
+    let first_lt_vwap_hhmm: u64 = 9999
+    let hold_cnt: u64 = 0
+    let post_cnt: u64 = 0
+
+    let sl1_px = entry_px * 0.99
+    let hit_sl1 = false
+    let exit_sl1_px = eod_close
+    let hit_lt_piv = false
+    let exit_lt_piv_px = eod_close
+    let hit_vwap1 = false
+    let exit_vwap1_px = eod_close
+    let hit_vwap2 = false
+    let exit_vwap2_px = eod_close
+    let consec_lt_vwap: u64 = 0
+
+    let j = q_idx + 1
+    while j < tn {
+        let bj = bars[t_span.start_idx + j]
+        let vj = t_vwap[j]
+        post_cnt = post_cnt + 1
+        if bj.close >= vj {
+            hold_cnt = hold_cnt + 1
+            consec_lt_vwap = 0
+        } else {
+            consec_lt_vwap = consec_lt_vwap + 1
+            if first_lt_vwap_hhmm == 9999 {
+                first_lt_vwap_hhmm = bj.hhmm
+                first_lt_vwap_time = fmt_hhmm(bj.hhmm)
+            }
+            if !hit_vwap1 {
+                hit_vwap1 = true
+                exit_vwap1_px = bj.close
+            }
+            if !hit_vwap2 && consec_lt_vwap >= 2 {
+                hit_vwap2 = true
+                exit_vwap2_px = bj.close
+            }
+        }
+        if !hit_sl1 && bj.low <= sl1_px {
+            hit_sl1 = true
+            // Gap-aware conservative SL fill
+            exit_sl1_px = if bj.open < sl1_px { bj.open } else { sl1_px }
+        }
+        if !hit_lt_piv && bj.close < touch_level_px {
+            hit_lt_piv = true
+            exit_lt_piv_px = bj.close
+        }
+        j = j + 1
+    }
+
+    let vwap_hold_pct = if post_cnt > 0 {
+        (hold_cnt.to_f64()) / (post_cnt.to_f64()) * 100.0
+    } else {
+        100.0
+    }
+
+    let exit_eod = (eod_close - entry_px) / entry_px * 100.0
+    let exit_sl1 = (exit_sl1_px - entry_px) / entry_px * 100.0
+    let exit_lt_pivot = (exit_lt_piv_px - entry_px) / entry_px * 100.0
+    let exit_lt_vwap1 = (exit_vwap1_px - entry_px) / entry_px * 100.0
+    let exit_lt_vwap2 = (exit_vwap2_px - entry_px) / entry_px * 100.0
+
+    // RVol Fade Timeline (computed for all, reported for Table 1 with EOD RVol < 1.5)
+    let peak_cum_rvol = t_cum_rvol[q_idx]
+    let peak_cum_rvol_hhmm = qbar.hhmm
+    let first_dec_time = "NEVER"
+    let first_dec_rvol: f64 = 0.0
+    let has_dec = false
+    let first_lt15_idx: i64 = -1
+    let reclaimed = false
+
+    let f = q_idx + 1
+    while f < tn {
+        let rv = t_cum_rvol[f]
+        let bf = bars[t_span.start_idx + f]
+        if rv > peak_cum_rvol {
+            peak_cum_rvol = rv
+            peak_cum_rvol_hhmm = bf.hhmm
+        }
+        if !has_dec && rv < t_cum_rvol[f - 1] {
+            has_dec = true
+            first_dec_time = fmt_hhmm(bf.hhmm)
+            first_dec_rvol = rv
+        }
+        if first_lt15_idx < 0 && rv < 1.5 {
+            first_lt15_idx = f.to_i64()
+        } else if first_lt15_idx >= 0 && rv >= 1.5 {
+            reclaimed = true
+        }
+        f = f + 1
+    }
+
+    let has_lt15 = false
+    let first_lt15_time = "NEVER"
+    let first_lt15_hhmm: u64 = 9999
+    let first_lt15_rvol: f64 = 0.0
+    let mins_ge_150: u64 = (tn - q_idx) * 5
+    let px_at_lt15_vs_r1: f64 = 0.0
+    let lt15_to_close: f64 = 0.0
+
+    if first_lt15_idx >= 0 {
+        has_lt15 = true
+        let li = first_lt15_idx.to_u64()
+        let lb = bars[t_span.start_idx + li]
+        first_lt15_hhmm = lb.hhmm
+        first_lt15_time = fmt_hhmm(lb.hhmm)
+        first_lt15_rvol = t_cum_rvol[li]
+        mins_ge_150 = (li - q_idx) * 5
+        px_at_lt15_vs_r1 = (lb.close - pv.r1) / pv.r1 * 100.0
+        lt15_to_close = (eod_close - lb.close) / lb.close * 100.0
+    }
+
+    .Some(ScanRow {
+        symbol: sym.clone(),
+        table_id: table_id,
+        highest_lvl: highest_lvl,
+        full_day_val_cr: full_day_val_cr,
+        touch_lvl: touch_lvl,
+        touch_level_px: touch_level_px,
+        touch_time: touch_time,
+        touch_hhmm: qbar.hhmm,
+        touch_slot_idx: q_idx,
+        touch_cum_rvol: t_cum_rvol[q_idx],
+        touch_bar_rvol: t_bar_rvol[q_idx],
+        cum_val_at_touch_cr: t_cum_pv[q_idx] / 10000000.0,
+        touch_bar_val_cr: t_bar_val_cr[q_idx],
+        peak_bar_val_cr: peak_bv_cr,
+        peak_bar_time: fmt_hhmm(peak_bv_hhmm),
+        eod_rvol: eod_rvol,
+        day_pct_chg: day_pct_chg,
+        has_r1: has_r1,
+        r1_touch_time: r1_touch_time,
+        r1_mfe: r1_mfe,
+        r1_mae: r1_mae,
+        has_r1_post: has_r1_post,
+        r1_to_close: r1_to_close,
+        has_r2: has_r2,
+        r2_touch_time: r2_touch_time,
+        r2_mfe: r2_mfe,
+        r2_mae: r2_mae,
+        has_r2_post: has_r2_post,
+        r2_to_close: r2_to_close,
+        has_r3: has_r3,
+        r3_touch_time: r3_touch_time,
+        range_0915_pct: range_0915_pct,
+        range_0915_gt1: range_0915_gt1,
+        vwap_at_touch: vwap_at_touch,
+        touch_close_vs_vwap: touch_close_vs_vwap,
+        first_lt_vwap_time: first_lt_vwap_time,
+        first_lt_vwap_hhmm: first_lt_vwap_hhmm,
+        vwap_hold_pct: vwap_hold_pct,
+        eod_close_vs_vwap: eod_close_vs_vwap,
+        entry_px: entry_px,
+        eod_close: eod_close,
+        t1_close: t1_close,
+        r1_px: pv.r1,
+        r2_px: pv.r2,
+        r3_px: pv.r3,
+        exit_eod: exit_eod,
+        exit_sl1: exit_sl1,
+        exit_lt_pivot: exit_lt_pivot,
+        exit_lt_vwap1: exit_lt_vwap1,
+        exit_lt_vwap2: exit_lt_vwap2,
+        peak_cum_rvol: peak_cum_rvol,
+        peak_cum_rvol_time: fmt_hhmm(peak_cum_rvol_hhmm),
+        first_dec_time: first_dec_time,
+        first_dec_rvol: first_dec_rvol,
+        first_lt15_time: first_lt15_time,
+        first_lt15_hhmm: first_lt15_hhmm,
+        first_lt15_rvol: first_lt15_rvol,
+        mins_ge_150: mins_ge_150,
+        reclaimed_150: if reclaimed { "YES" } else { "NO" },
+        px_at_lt15_vs_r1: px_at_lt15_vs_r1,
+        lt15_to_close: lt15_to_close,
+        has_lt15: has_lt15,
+        zero_vol_bars: zero_vol_cnt,
+    })
+}
+
+pub fn row_csv_header() -> str {
+    "symbol,highest_lvl,full_day_val_cr,touch_lvl,touch_time,touch_cum_rvol,touch_bar_rvol,cum_val_at_touch_cr,touch_bar_val_cr,peak_bar_val_cr,peak_bar_time,eod_rvol,day_pct_chg,r1_touch_time,r1_mfe_pct,r1_mae_pct,r1_to_close_pct,r2_touch_time,r2_mfe_pct,r2_mae_pct,r2_to_close_pct,r3_touch_time,range_0915_pct,range_0915_gt1,vwap_at_touch,touch_close_vs_vwap_pct,first_lt_vwap_time,vwap_hold_pct,eod_close_vs_vwap_pct,entry_px,eod_close,t1_close,r1_px,r2_px,r3_px,zero_vol_bars\n"
+}
+
+pub fn row_to_csv(r: ScanRow) -> str {
+    "${r.symbol},${r.highest_lvl},${fmt2(r.full_day_val_cr)},${r.touch_lvl},${r.touch_time},${fmt2(r.touch_cum_rvol)},${fmt2(r.touch_bar_rvol)},${fmt2(r.cum_val_at_touch_cr)},${fmt2(r.touch_bar_val_cr)},${fmt2(r.peak_bar_val_cr)},${r.peak_bar_time},${fmt2(r.eod_rvol)},${fmt2(r.day_pct_chg)},${r.r1_touch_time},${fmt_opt(r.has_r1_post, r.r1_mfe)},${fmt_opt(r.has_r1_post, r.r1_mae)},${fmt_opt(r.has_r1, r.r1_to_close)},${r.r2_touch_time},${fmt_opt(r.has_r2_post, r.r2_mfe)},${fmt_opt(r.has_r2_post, r.r2_mae)},${fmt_opt(r.has_r2, r.r2_to_close)},${r.r3_touch_time},${fmt2(r.range_0915_pct)},${r.range_0915_gt1},${fmt2(r.vwap_at_touch)},${fmt2(r.touch_close_vs_vwap)},${r.first_lt_vwap_time},${fmt2(r.vwap_hold_pct)},${fmt2(r.eod_close_vs_vwap)},${fmt2(r.entry_px)},${fmt2(r.eod_close)},${fmt2(r.t1_close)},${fmt2(r.r1_px)},${fmt2(r.r2_px)},${fmt2(r.r3_px)},${r.zero_vol_bars}\n"
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    let target_date = "2026-12-30"
+    let min_date = "2026-10-15"
+    let max_date = "2026-12-30"
+
+    let symbols = load_symbols_from_nifty500("data/nifty_500.csv")?
+    let table1: Vec<ScanRow> = Vec.new()
+    let table2: Vec<ScanRow> = Vec.new()
+    let cached_cnt: u64 = 0
+    let missing_cnt: u64 = 0
+
+    let i: u64 = 0
+    while i < symbols.len() {
+        let sym = symbols[i].clone()
+        let path = "data/cache/upstox_5m/${sym}.csv"
+        if std.sys.Fs.exists(path)? {
+            cached_cnt = cached_cnt + 1
+            let text = std.sys.Fs.read_text(path)?
+            let (bars, id_to_date) = parse_bars_filtered(text, min_date, max_date)
+            let spans = build_day_spans(bars, id_to_date)
+            match analyze_symbol(sym, bars, spans, target_date) {
+                .Some(row) => {
+                    if row.table_id == 1 {
+                        table1.push(row)
+                    } else if row.table_id == 2 {
+                        table2.push(row)
+                    }
+                },
+                .None => {},
+            }
+        } else {
+            missing_cnt = missing_cnt + 1
+        }
+        i = i + 1
+    }
+
+    table1.sort_by(cmp_row_val_desc)
+    table2.sort_by(cmp_row_val_desc)
+
+    let csv1 = row_csv_header()
+    let csv_fade = "symbol,touch_time,touch_cum_rvol,peak_cum_rvol,peak_cum_rvol_time,first_dec_time,first_dec_rvol,first_lt15_time,first_lt15_rvol,mins_ge_150,reclaimed_150,eod_rvol,px_at_lt15_vs_r1_pct,lt15_to_close_pct,r1_to_close_pct,first_lt_vwap_time,vwap_vs_lt15\n"
+    let csv_exits = "symbol,touch_lvl,touch_time,close_ge_vwap_at_touch,exit_eod_pct,exit_sl1_pct,exit_lt_pivot_pct,exit_lt_vwap1_pct,exit_lt_vwap2_pct\n"
+
+    let t1i: u64 = 0
+    while t1i < table1.len() {
+        let r = table1[t1i]
+        csv1.push(row_to_csv(r))
+        let ge_vwap = if r.touch_close_vs_vwap >= 0.0 { "YES" } else { "NO" }
+        csv_exits.push("${r.symbol},${r.touch_lvl},${r.touch_time},${ge_vwap},${fmt2(r.exit_eod)},${fmt2(r.exit_sl1)},${fmt2(r.exit_lt_pivot)},${fmt2(r.exit_lt_vwap1)},${fmt2(r.exit_lt_vwap2)}\n")
+        if r.eod_rvol < 1.5 {
+            let cmp_v = if !r.has_lt15 {
+                "NO_DROP"
+            } else if r.first_lt_vwap_hhmm == 9999 {
+                "RVOL_FIRST_NEVER_VWAP"
+            } else if r.first_lt15_hhmm < r.first_lt_vwap_hhmm {
+                "RVOL_FIRST"
+            } else if r.first_lt15_hhmm > r.first_lt_vwap_hhmm {
+                "VWAP_FIRST"
+            } else {
+                "SAME_BAR"
+            }
+            csv_fade.push("${r.symbol},${r.touch_time},${fmt2(r.touch_cum_rvol)},${fmt2(r.peak_cum_rvol)},${r.peak_cum_rvol_time},${r.first_dec_time},${fmt2(r.first_dec_rvol)},${r.first_lt15_time},${fmt2(r.first_lt15_rvol)},${r.mins_ge_150},${r.reclaimed_150},${fmt2(r.eod_rvol)},${fmt_opt(r.has_lt15, r.px_at_lt15_vs_r1)},${fmt_opt(r.has_lt15, r.lt15_to_close)},${fmt_opt(r.has_r1, r.r1_to_close)},${r.first_lt_vwap_time},${cmp_v}\n")
+        }
+        t1i = t1i + 1
+    }
+
+    let csv2 = row_csv_header()
+    let t2i: u64 = 0
+    while t2i < table2.len() {
+        csv2.push(row_to_csv(table2[t2i]))
+        t2i = t2i + 1
+    }
+
+    std.sys.write_text("reports/pivot_rvol_2026-12-30_table1.csv", csv1)?
+    std.sys.write_text("reports/pivot_rvol_2026-12-30_table2.csv", csv2)?
+    std.sys.write_text("reports/pivot_rvol_2026-12-30_fade_timeline.csv", csv_fade)?
+    std.sys.write_text("reports/pivot_rvol_2026-12-30_exits.csv", csv_exits)?
+
+    std.sys.Stdio.write_out("Scan complete for ${target_date}: cached=${cached_cnt}, missing=${missing_cnt}, table1=${table1.len()}, table2=${table2.len()}\n")?
+}
