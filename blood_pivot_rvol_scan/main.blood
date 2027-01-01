@@ -779,6 +779,10 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
     let cached_cnt: u64 = 0
     let missing_cnt: u64 = 0
 
+    let csv_1m = "date,table_id,symbol,highest_lvl,full_day_val_cr,touch_lvl,touch_time,touch_cum_rvol,touch_bar_rvol,cum_val_at_touch_cr,touch_bar_val_cr,peak_bar_val_cr,peak_bar_time,eod_rvol,day_pct_chg,r1_touch_time,r1_mfe_pct,r1_mae_pct,r1_to_close_pct,r2_touch_time,r2_mfe_pct,r2_mae_pct,r2_to_close_pct,r3_touch_time,range_0915_pct,range_0915_gt1,vwap_at_touch,touch_close_vs_vwap_pct,first_lt_vwap_time,vwap_hold_pct,eod_close_vs_vwap_pct,entry_px,eod_close,t1_close,r1_px,r2_px,r3_px,exit_eod_pct,exit_sl1_pct,exit_lt_pivot_pct,exit_lt_vwap1_pct,exit_lt_vwap2_pct,zero_vol_bars\n"
+    let rows_1m_t1: u64 = 0
+    let rows_1m_t2: u64 = 0
+
     let i: u64 = 0
     while i < symbols.len() {
         let sym = symbols[i].clone()
@@ -788,15 +792,31 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
             let text = std.sys.Fs.read_text(path)?
             let (bars, id_to_date) = parse_bars_filtered(text, min_date, max_date)
             let spans = build_day_spans(bars, id_to_date)
-            match analyze_symbol(sym, bars, spans, target_date) {
-                .Some(row) => {
-                    if row.table_id == 1 {
-                        table1.push(row)
-                    } else if row.table_id == 2 {
-                        table2.push(row)
+            // 1-month pass: 2026-12-01 through 2026-12-30
+            let di: u64 = 0
+            while di < spans.len() {
+                let dstr = spans[di].date_str.clone()
+                if dstr >= "2026-12-01" && dstr <= "2026-12-30" {
+                    match analyze_symbol(sym, bars, spans, dstr) {
+                        .Some(r) => {
+                            if r.table_id == 1 {
+                                rows_1m_t1 = rows_1m_t1 + 1
+                            } else if r.table_id == 2 {
+                                rows_1m_t2 = rows_1m_t2 + 1
+                            }
+                            csv_1m.push("${dstr},${r.table_id},${r.symbol},${r.highest_lvl},${fmt2(r.full_day_val_cr)},${r.touch_lvl},${r.touch_time},${fmt2(r.touch_cum_rvol)},${fmt2(r.touch_bar_rvol)},${fmt2(r.cum_val_at_touch_cr)},${fmt2(r.touch_bar_val_cr)},${fmt2(r.peak_bar_val_cr)},${r.peak_bar_time},${fmt2(r.eod_rvol)},${fmt2(r.day_pct_chg)},${r.r1_touch_time},${fmt_opt(r.has_r1_post, r.r1_mfe)},${fmt_opt(r.has_r1_post, r.r1_mae)},${fmt_opt(r.has_r1, r.r1_to_close)},${r.r2_touch_time},${fmt_opt(r.has_r2_post, r.r2_mfe)},${fmt_opt(r.has_r2_post, r.r2_mae)},${fmt_opt(r.has_r2, r.r2_to_close)},${r.r3_touch_time},${fmt2(r.range_0915_pct)},${r.range_0915_gt1},${fmt2(r.vwap_at_touch)},${fmt2(r.touch_close_vs_vwap)},${r.first_lt_vwap_time},${fmt2(r.vwap_hold_pct)},${fmt2(r.eod_close_vs_vwap)},${fmt2(r.entry_px)},${fmt2(r.eod_close)},${fmt2(r.t1_close)},${fmt2(r.r1_px)},${fmt2(r.r2_px)},${fmt2(r.r3_px)},${fmt2(r.exit_eod)},${fmt2(r.exit_sl1)},${fmt2(r.exit_lt_pivot)},${fmt2(r.exit_lt_vwap1)},${fmt2(r.exit_lt_vwap2)},${r.zero_vol_bars}\n")
+                            if dstr == target_date {
+                                if r.table_id == 1 {
+                                    table1.push(r)
+                                } else if r.table_id == 2 {
+                                    table2.push(r)
+                                }
+                            }
+                        },
+                        .None => {},
                     }
-                },
-                .None => {},
+                }
+                di = di + 1
             }
         } else {
             missing_cnt = missing_cnt + 1
@@ -845,6 +865,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
     std.sys.write_text("reports/pivot_rvol_2026-12-30_table2.csv", csv2)?
     std.sys.write_text("reports/pivot_rvol_2026-12-30_fade_timeline.csv", csv_fade)?
     std.sys.write_text("reports/pivot_rvol_2026-12-30_exits.csv", csv_exits)?
+    std.sys.write_text("reports/pivot_rvol_1m_dec2026_all.csv", csv_1m)?
 
-    std.sys.Stdio.write_out("Scan complete for ${target_date}: cached=${cached_cnt}, missing=${missing_cnt}, table1=${table1.len()}, table2=${table2.len()}\n")?
+    std.sys.Stdio.write_out("Scan complete for ${target_date}: cached=${cached_cnt}, missing=${missing_cnt}, table1=${table1.len()}, table2=${table2.len()} | 1M Dec2026: T1=${rows_1m_t1}, T2=${rows_1m_t2}\n")?
 }
