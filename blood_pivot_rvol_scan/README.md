@@ -35,5 +35,5 @@ cd ..
 ## Outputs
 - 5-page PDF Report (with Glossary, Charts, Cost Tiers, Rule 18 Audit & Risk-to-Reward Page 5): [STRATEGIES_AND_RVOL_5Y_500STOCKS_REPORT.pdf](../reports/STRATEGIES_AND_RVOL_5Y_500STOCKS_REPORT.pdf)
 - 5Y Markdown Report: [PIVOT_RVOL_5Y_500STOCKS_REPORT.md](../reports/PIVOT_RVOL_5Y_500STOCKS_REPORT.md)
-- 5Y CSVs: `reports/pivot_rvol_5y_500stocks_summary.csv`, `reports/pivot_rvol_5y_500stocks_latest_50_trades.csv`
+- 5Y CSVs: `reports/pivot_rvol_5y_500stocks_summary.csv`, `reports/pivot_rvol_5y_500stocks_all_t1_trades.csv` (`62,572` `T1` trades, `6.7 MB`), `reports/pivot_rvol_5y_500stocks_all_events.csv.gz` (`208,624` total events, `6.9 MB`), `reports/pivot_rvol_5y_500stocks_latest_50_trades.csv`
 - Earlier 1D / 1M / 6M reports in `reports/`: `PIVOT_RVOL_SCAN_2026-12-30.md`, `PIVOT_RVOL_1M_REPORT_DEC2026.md`, `PIVOT_RVOL_6M_REPORT_H2_2026.md`.

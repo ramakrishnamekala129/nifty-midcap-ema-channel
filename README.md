@@ -168,4 +168,4 @@ Native Blood `v0.0.28` scanner for `2026-12-30` across the **304** cached Nifty 
   - Package Docs: [blood_pivot_rvol_scan/README.md](blood_pivot_rvol_scan/README.md)
   - PDF (5 pages: glossary/legends, charts, cost tiers, Rule 18 audit, **realized Risk-to-Reward & breakeven win rate**): [reports/STRATEGIES_AND_RVOL_5Y_500STOCKS_REPORT.pdf](reports/STRATEGIES_AND_RVOL_5Y_500STOCKS_REPORT.pdf)
   - Markdown: [reports/PIVOT_RVOL_5Y_500STOCKS_REPORT.md](reports/PIVOT_RVOL_5Y_500STOCKS_REPORT.md)
-  - CSVs: `reports/pivot_rvol_5y_500stocks_summary.csv`, `reports/pivot_rvol_5y_500stocks_latest_50_trades.csv`
+  - CSVs: `reports/pivot_rvol_5y_500stocks_summary.csv`, `reports/pivot_rvol_5y_500stocks_all_t1_trades.csv` (`62,572` `T1` trades), `reports/pivot_rvol_5y_500stocks_all_events.csv.gz` (`208,624` total events), `reports/pivot_rvol_5y_500stocks_latest_50_trades.csv`
