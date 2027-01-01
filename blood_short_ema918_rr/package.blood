@@ -1,0 +1,5 @@
+Package {
+    name: "blood_short_ema918_rr"
+    version: "0.1.0"
+    entry: "blood_short_ema918_rr.main"
+}

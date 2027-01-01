@@ -1,0 +1,433 @@
+namespace blood_short_ema918_rr
+
+// ============================================================================
+// 1-Month Short Study: After R1/R2/R3 Breakout + VWAP < Candle + EMA 9/18 Cross Down
+// ============================================================================
+// Strictly causal T-1 Standard Floor Pivots (PP, R1, R2, R3) from prior full
+// session (>= 70 bars). Continuous EMA(9)/EMA(18) across regular-session 5m bars
+// (09:15-15:25 IST). Gap-aware conservative SHORT SL fill: max(sl, open).
+// Checks SL BEFORE TP when both touch on the same bar (Rule 16).
+
+@derive(Copy)
+pub struct Bar {
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    pub volume: f64,
+    pub day_id: u64,
+    pub slot: u64,
+    pub hhmm: u64,
+}
+
+pub struct DaySpan {
+    pub day_id: u64,
+    pub date_str: str,
+    pub start_idx: u64,
+    pub end_idx: u64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+}
+
+@derive(Copy)
+pub struct Pivots {
+    pub pp: f64,
+    pub r1: f64,
+    pub r2: f64,
+    pub r3: f64,
+}
+
+pub fn parse_hhmm(t: str) -> u64 {
+    if t.len() < 5 { return 0 }
+    let hh = std.num.parse_u64(t[0..2]) ?? 0
+    let mm = std.num.parse_u64(t[3..5]) ?? 0
+    hh * 100 + mm
+}
+
+pub fn hhmm_to_slot(hhmm: u64) -> u64 {
+    let mins = (hhmm / 100) * 60 + (hhmm % 100)
+    if mins < 555 { 0 } else {
+        let s = (mins - 555) / 5
+        if s > 74 { 74 } else { s }
+    }
+}
+
+pub fn fmt_hhmm(hhmm: u64) -> str {
+    let hh = hhmm / 100
+    let mm = hhmm % 100
+    let hs = if hh < 10 { "0${hh}" } else { "${hh}" }
+    let ms = if mm < 10 { "0${mm}" } else { "${mm}" }
+    "${hs}:${ms}"
+}
+
+pub fn fmt2(x: f64) -> str {
+    std.text.fmt_f64_fixed(x, 2)
+}
+
+pub fn fmt3(x: f64) -> str {
+    std.text.fmt_f64_fixed(x, 3)
+}
+
+pub fn compute_pivots(ph: f64, pl: f64, pc: f64) -> Pivots {
+    let pp = (ph + pl + pc) / 3.0
+    Pivots {
+        pp: pp,
+        r1: 2.0 * pp - pl,
+        r2: pp + (ph - pl),
+        r3: ph + 2.0 * (pp - pl),
+    }
+}
+
+pub fn parse_bars_filtered(text: str, min_date: str, max_date: str) -> (Vec<Bar>, Vec<str>) {
+    let bars: Vec<Bar> = Vec.with_capacity(4000)
+    let id_to_date: Vec<str> = Vec.new()
+    let date_to_id: Map<str, u64> = Map.new()
+
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.len() < 16 { continue }
+        let dstr = trimmed[0..10]
+        if dstr < min_date || dstr > max_date { continue }
+        let cols = trimmed.split(",")
+        if cols.len() < 6 { continue }
+        let hhmm = parse_hhmm(trimmed[11..16])
+        if hhmm < 915 || hhmm > 1525 { continue }
+        let day_id: u64 = match date_to_id.lookup(dstr) {
+            .Some(id) => id,
+            .None => {
+                let nid = id_to_date.len()
+                let owned = dstr.clone()
+                date_to_id.insert(owned.clone(), nid)
+                id_to_date.push(owned)
+                nid
+            },
+        }
+        let o = std.num.parse_f64(cols[1]) ?? continue
+        let h = std.num.parse_f64(cols[2]) ?? continue
+        let l = std.num.parse_f64(cols[3]) ?? continue
+        let c = std.num.parse_f64(cols[4]) ?? continue
+        let v = std.num.parse_f64(cols[5]) ?? 0.0
+        bars.push(Bar { open: o, high: h, low: l, close: c, volume: v, day_id: day_id, slot: hhmm_to_slot(hhmm), hhmm: hhmm })
+    }
+    (bars, id_to_date)
+}
+
+pub fn build_day_spans(bars: [Bar], id_to_date: [str]) -> Vec<DaySpan> {
+    let spans: Vec<DaySpan> = Vec.new()
+    let n = bars.len()
+    if n == 0 { return spans }
+    let start: u64 = 0
+    let cur_id = bars[0].day_id
+    let dh = bars[0].high
+    let dl = bars[0].low
+    let dc = bars[0].close
+    let i: u64 = 1
+    while i < n {
+        let b = bars[i]
+        if b.day_id != cur_id {
+            spans.push(DaySpan { day_id: cur_id, date_str: id_to_date[cur_id].clone(), start_idx: start, end_idx: i, high: dh, low: dl, close: dc })
+            start = i
+            cur_id = b.day_id
+            dh = b.high
+            dl = b.low
+            dc = b.close
+        } else {
+            if b.high > dh { dh = b.high }
+            if b.low < dl { dl = b.low }
+            dc = b.close
+        }
+        i = i + 1
+    }
+    spans.push(DaySpan { day_id: cur_id, date_str: id_to_date[cur_id].clone(), start_idx: start, end_idx: n, high: dh, low: dl, close: dc })
+    spans
+}
+
+pub fn load_symbols(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(path)?
+    let out: Vec<str> = Vec.new()
+    let first = true
+    for line in text.lines() {
+        let t = line.trim()
+        if t.is_empty() { continue }
+        if first { first = false; continue }
+        let cols = t.split(",")
+        if cols.len() >= 3 {
+            out.push(cols[2].trim().clone())
+        }
+    }
+    out
+}
+
+pub fn sim_short_fixed(bars: [Bar], start_bar: u64, end_bar: u64, entry: f64, sl_px: f64, tp_px: f64) -> f64 {
+    // Returns GROSS % return for a SHORT trade (positive = price fell).
+    // Conservative: check SL BEFORE TP on every bar; gap-aware SL fill max(sl_px, open).
+    let j = start_bar + 1
+    while j < end_bar {
+        let b = bars[j]
+        if b.high >= sl_px {
+            let fill = if b.open > sl_px { b.open } else { sl_px }
+            return (entry - fill) / entry * 100.0
+        }
+        if tp_px > 0.0 && b.low <= tp_px {
+            let fill = if b.open < tp_px { b.open } else { tp_px }
+            return (entry - fill) / entry * 100.0
+        }
+        j = j + 1
+    }
+    let eod_c = bars[end_bar - 1].close
+    (entry - eod_c) / entry * 100.0
+}
+
+pub fn sim_short_vwap_tp(bars: [Bar], day_start: u64, start_bar: u64, end_bar: u64, vwap: [f64], entry: f64, sl_px: f64) -> f64 {
+    let j = start_bar + 1
+    while j < end_bar {
+        let b = bars[j]
+        if b.high >= sl_px {
+            let fill = if b.open > sl_px { b.open } else { sl_px }
+            return (entry - fill) / entry * 100.0
+        }
+        let vj = vwap[j - day_start]
+        if b.low <= vj {
+            let fill = if b.open < vj { b.open } else { vj }
+            return (entry - fill) / entry * 100.0
+        }
+        j = j + 1
+    }
+    let eod_c = bars[end_bar - 1].close
+    (entry - eod_c) / entry * 100.0
+}
+
+pub fn sim_short_eod(bars: [Bar], end_bar: u64, entry: f64) -> f64 {
+    let eod_c = bars[end_bar - 1].close
+    (entry - eod_c) / entry * 100.0
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    let min_date = "2026-10-15"
+    let max_date = "2026-12-30"
+    let win_start = "2026-12-01"
+    let win_end = "2026-12-30"
+
+    let symbols = load_symbols("data/nifty_500.csv")?
+    let out_csv = "date,sym,vwap_mode,bo_lvl,bo_time,bo_cum_rvol,trig_time,entry_px,vwap_at_trig,swing_risk_pct,eod_pct,s05_vw,s05_r10,s05_r15,s05_r20,s05_r25,s05_r30,s075_vw,s075_r10,s075_r15,s075_r20,s075_r25,s075_r30,s10_vw,s10_r10,s10_r15,s10_r20,s10_r25,s10_r30,s15_vw,s15_r10,s15_r15,s15_r20,s15_r25,s15_r30,ssw_vw,ssw_r10,ssw_r15,ssw_r20,ssw_r25,ssw_r30\n"
+    let cnt_strict: u64 = 0
+    let cnt_loose: u64 = 0
+    let cached: u64 = 0
+
+    let si: u64 = 0
+    while si < symbols.len() {
+        let sym = symbols[si].clone()
+        let path = "data/cache/upstox_5m/${sym}.csv"
+        if !std.sys.Fs.exists(path)? {
+            si = si + 1
+            continue
+        }
+        cached = cached + 1
+        let text = std.sys.Fs.read_text(path)?
+        let (bars, id_to_date) = parse_bars_filtered(text, min_date, max_date)
+        let spans = build_day_spans(bars, id_to_date)
+        let nb = bars.len()
+        if nb < 100 {
+            si = si + 1
+            continue
+        }
+
+        // Precompute continuous EMA(9) and EMA(18) on closes
+        let ema9: Vec<f64> = Vec.with_capacity(nb)
+        let ema18: Vec<f64> = Vec.with_capacity(nb)
+        let a9 = 2.0 / 10.0
+        let a18 = 2.0 / 19.0
+        let e9 = bars[0].close
+        let e18 = bars[0].close
+        ema9.push(e9)
+        ema18.push(e18)
+        let bi: u64 = 1
+        while bi < nb {
+            let c = bars[bi].close
+            e9 = a9 * c + (1.0 - a9) * e9
+            e18 = a18 * c + (1.0 - a18) * e18
+            ema9.push(e9)
+            ema18.push(e18)
+            bi = bi + 1
+        }
+
+        // Track valid full prior days (>= 70 bars)
+        let valid_prior: Vec<u64> = Vec.new()
+        let di: u64 = 0
+        while di < spans.len() {
+            let sp = spans[di]
+            let dstr = sp.date_str.clone()
+            let dlen = sp.end_idx - sp.start_idx
+
+            if dstr >= win_start && dstr <= win_end && valid_prior.len() >= 20 {
+                let prev = spans[valid_prior[valid_prior.len() - 1]]
+                let pv = compute_pivots(prev.high, prev.low, prev.close)
+
+                // 20-day time-of-day matched cum volume baseline
+                let sum_cv: Vec<f64> = Vec.with_capacity(75)
+                let z: u64 = 0
+                while z < 75 { sum_cv.push(0.0); z = z + 1 }
+                let ps = valid_prior.len() - 20
+                let pi = ps
+                while pi < valid_prior.len() {
+                    let dsp = spans[valid_prior[pi]]
+                    let sv: Vec<f64> = Vec.with_capacity(75)
+                    let z2: u64 = 0
+                    while z2 < 75 { sv.push(0.0); z2 = z2 + 1 }
+                    let k2 = dsp.start_idx
+                    while k2 < dsp.end_idx {
+                        let bk = bars[k2]
+                        sv[bk.slot] = sv[bk.slot] + bk.volume
+                        k2 = k2 + 1
+                    }
+                    let rc: f64 = 0.0
+                    let sl: u64 = 0
+                    while sl < 75 {
+                        rc = rc + sv[sl]
+                        sum_cv[sl] = sum_cv[sl] + rc
+                        sl = sl + 1
+                    }
+                    pi = pi + 1
+                }
+
+                // Intraday VWAP & Cum RVol for target day
+                let vwap: Vec<f64> = Vec.with_capacity(dlen)
+                let crvol: Vec<f64> = Vec.with_capacity(dlen)
+                let rv: f64 = 0.0
+                let rpv: f64 = 0.0
+                let k = sp.start_idx
+                while k < sp.end_idx {
+                    let bk = bars[k]
+                    let tp = (bk.high + bk.low + bk.close) / 3.0
+                    rv = rv + bk.volume
+                    rpv = rpv + tp * bk.volume
+                    let vw = if rv > 0.0 { rpv / rv } else { bk.close }
+                    let acv = sum_cv[bk.slot] / 20.0
+                    let crv = if acv > 0.0 { rv / acv } else { 0.0 }
+                    vwap.push(vw)
+                    crvol.push(crv)
+                    k = k + 1
+                }
+
+                // Find first R1/R2/R3 breakout (close > R1, i.e. exceeds R1/R2/R3)
+                let bo_idx: i64 = -1
+                let bo_lvl = "NONE"
+                let bo_crv: f64 = 0.0
+                let bk_i = sp.start_idx
+                while bk_i < sp.end_idx {
+                    let cl = bars[bk_i].close
+                    if cl > pv.r3 {
+                        bo_idx = bk_i.to_i64(); bo_lvl = "R3"; bo_crv = crvol[bk_i - sp.start_idx]; break
+                    } else if cl > pv.r2 {
+                        bo_idx = bk_i.to_i64(); bo_lvl = "R2"; bo_crv = crvol[bk_i - sp.start_idx]; break
+                    } else if cl > pv.r1 {
+                        bo_idx = bk_i.to_i64(); bo_lvl = "R1"; bo_crv = crvol[bk_i - sp.start_idx]; break
+                    }
+                    bk_i = bk_i + 1
+                }
+
+                if bo_idx >= 0 {
+                    let bstart = bo_idx.to_u64()
+                    let bo_time = fmt_hhmm(bars[bstart].hhmm)
+                    // Scan strictly after breakout for EMA(9) cross down below EMA(18)
+                    // Track both VWAP modes:
+                    //   STRICT: vwap < low  (entire candle above VWAP)
+                    //   LOOSE : vwap < close (close above VWAP)
+                    let done_strict = false
+                    let done_loose = false
+                    let swing_hi = bars[bstart].high
+                    let j = bstart + 1
+                    while j < sp.end_idx && j + 1 < sp.end_idx {
+                        let bj = bars[j]
+                        if bj.high > swing_hi { swing_hi = bj.high }
+                        let crossed_down = ema9[j - 1] >= ema18[j - 1] && ema9[j] < ema18[j]
+                        if crossed_down {
+                            let vj = vwap[j - sp.start_idx]
+                            let entry = bj.close
+                            let raw_sw_risk = (swing_hi - entry) / entry
+                            let sw_risk = if raw_sw_risk < 0.0025 { 0.0025 } else if raw_sw_risk > 0.03 { 0.03 } else { raw_sw_risk }
+                            let sw_pct = sw_risk * 100.0
+                            let trig_time = fmt_hhmm(bj.hhmm)
+
+                            let is_strict = vj < bj.low
+                            let is_loose = vj < bj.close
+
+                            if (is_strict && !done_strict) || (is_loose && !done_loose) {
+                                let eod_p = sim_short_eod(bars, sp.end_idx, entry)
+                                // SL 0.5%
+                                let sl05 = entry * 1.005
+                                let r05 = entry * 0.005
+                                let s05_vw = sim_short_vwap_tp(bars, sp.start_idx, j, sp.end_idx, vwap, entry, sl05)
+                                let s05_10 = sim_short_fixed(bars, j, sp.end_idx, entry, sl05, entry - 1.0 * r05)
+                                let s05_15 = sim_short_fixed(bars, j, sp.end_idx, entry, sl05, entry - 1.5 * r05)
+                                let s05_20 = sim_short_fixed(bars, j, sp.end_idx, entry, sl05, entry - 2.0 * r05)
+                                let s05_25 = sim_short_fixed(bars, j, sp.end_idx, entry, sl05, entry - 2.5 * r05)
+                                let s05_30 = sim_short_fixed(bars, j, sp.end_idx, entry, sl05, entry - 3.0 * r05)
+                                // SL 0.75%
+                                let sl075 = entry * 1.0075
+                                let r075 = entry * 0.0075
+                                let s075_vw = sim_short_vwap_tp(bars, sp.start_idx, j, sp.end_idx, vwap, entry, sl075)
+                                let s075_10 = sim_short_fixed(bars, j, sp.end_idx, entry, sl075, entry - 1.0 * r075)
+                                let s075_15 = sim_short_fixed(bars, j, sp.end_idx, entry, sl075, entry - 1.5 * r075)
+                                let s075_20 = sim_short_fixed(bars, j, sp.end_idx, entry, sl075, entry - 2.0 * r075)
+                                let s075_25 = sim_short_fixed(bars, j, sp.end_idx, entry, sl075, entry - 2.5 * r075)
+                                let s075_30 = sim_short_fixed(bars, j, sp.end_idx, entry, sl075, entry - 3.0 * r075)
+                                // SL 1.0%
+                                let sl10 = entry * 1.01
+                                let r10 = entry * 0.01
+                                let s10_vw = sim_short_vwap_tp(bars, sp.start_idx, j, sp.end_idx, vwap, entry, sl10)
+                                let s10_10 = sim_short_fixed(bars, j, sp.end_idx, entry, sl10, entry - 1.0 * r10)
+                                let s10_15 = sim_short_fixed(bars, j, sp.end_idx, entry, sl10, entry - 1.5 * r10)
+                                let s10_20 = sim_short_fixed(bars, j, sp.end_idx, entry, sl10, entry - 2.0 * r10)
+                                let s10_25 = sim_short_fixed(bars, j, sp.end_idx, entry, sl10, entry - 2.5 * r10)
+                                let s10_30 = sim_short_fixed(bars, j, sp.end_idx, entry, sl10, entry - 3.0 * r10)
+                                // SL 1.5%
+                                let sl15 = entry * 1.015
+                                let r15 = entry * 0.015
+                                let s15_vw = sim_short_vwap_tp(bars, sp.start_idx, j, sp.end_idx, vwap, entry, sl15)
+                                let s15_10 = sim_short_fixed(bars, j, sp.end_idx, entry, sl15, entry - 1.0 * r15)
+                                let s15_15 = sim_short_fixed(bars, j, sp.end_idx, entry, sl15, entry - 1.5 * r15)
+                                let s15_20 = sim_short_fixed(bars, j, sp.end_idx, entry, sl15, entry - 2.0 * r15)
+                                let s15_25 = sim_short_fixed(bars, j, sp.end_idx, entry, sl15, entry - 2.5 * r15)
+                                let s15_30 = sim_short_fixed(bars, j, sp.end_idx, entry, sl15, entry - 3.0 * r15)
+                                // SL Swing High (0.25% - 3.0%)
+                                let slsw = entry * (1.0 + sw_risk)
+                                let rsw = entry * sw_risk
+                                let ssw_vw = sim_short_vwap_tp(bars, sp.start_idx, j, sp.end_idx, vwap, entry, slsw)
+                                let ssw_10 = sim_short_fixed(bars, j, sp.end_idx, entry, slsw, entry - 1.0 * rsw)
+                                let ssw_15 = sim_short_fixed(bars, j, sp.end_idx, entry, slsw, entry - 1.5 * rsw)
+                                let ssw_20 = sim_short_fixed(bars, j, sp.end_idx, entry, slsw, entry - 2.0 * rsw)
+                                let ssw_25 = sim_short_fixed(bars, j, sp.end_idx, entry, slsw, entry - 2.5 * rsw)
+                                let ssw_30 = sim_short_fixed(bars, j, sp.end_idx, entry, slsw, entry - 3.0 * rsw)
+
+                                let tail = "${bo_lvl},${bo_time},${fmt2(bo_crv)},${trig_time},${fmt2(entry)},${fmt2(vj)},${fmt2(sw_pct)},${fmt2(eod_p)},${fmt2(s05_vw)},${fmt2(s05_10)},${fmt2(s05_15)},${fmt2(s05_20)},${fmt2(s05_25)},${fmt2(s05_30)},${fmt2(s075_vw)},${fmt2(s075_10)},${fmt2(s075_15)},${fmt2(s075_20)},${fmt2(s075_25)},${fmt2(s075_30)},${fmt2(s10_vw)},${fmt2(s10_10)},${fmt2(s10_15)},${fmt2(s10_20)},${fmt2(s10_25)},${fmt2(s10_30)},${fmt2(s15_vw)},${fmt2(s15_10)},${fmt2(s15_15)},${fmt2(s15_20)},${fmt2(s15_25)},${fmt2(s15_30)},${fmt2(ssw_vw)},${fmt2(ssw_10)},${fmt2(ssw_15)},${fmt2(ssw_20)},${fmt2(ssw_25)},${fmt2(ssw_30)}\n"
+                                if is_strict && !done_strict {
+                                    done_strict = true
+                                    cnt_strict = cnt_strict + 1
+                                    out_csv.push("${dstr},${sym},STRICT_LOW,${tail}")
+                                }
+                                if is_loose && !done_loose {
+                                    done_loose = true
+                                    cnt_loose = cnt_loose + 1
+                                    out_csv.push("${dstr},${sym},VWAP_LT_CLOSE,${tail}")
+                                }
+                            }
+                        }
+                        if done_strict && done_loose { break }
+                        j = j + 1
+                    }
+                }
+            }
+
+            if dlen >= 70 {
+                valid_prior.push(di)
+            }
+            di = di + 1
+        }
+        si = si + 1
+    }
+
+    std.sys.write_text("/tmp/short_ema918_1m_grid.csv", out_csv)?
+    std.sys.Stdio.write_out("1M Short EMA9/18 scan done: cached=${cached}, strict_vwap_lt_low=${cnt_strict}, loose_vwap_lt_close=${cnt_loose}\n")?
+}

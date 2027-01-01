@@ -169,3 +169,8 @@ Native Blood `v0.0.28` scanner for `2026-12-30` across the **304** cached Nifty 
   - PDF (5 pages: glossary/legends, charts, cost tiers, Rule 18 audit, **realized Risk-to-Reward & breakeven win rate**): [reports/STRATEGIES_AND_RVOL_5Y_500STOCKS_REPORT.pdf](reports/STRATEGIES_AND_RVOL_5Y_500STOCKS_REPORT.pdf)
   - Markdown: [reports/PIVOT_RVOL_5Y_500STOCKS_REPORT.md](reports/PIVOT_RVOL_5Y_500STOCKS_REPORT.md)
   - CSVs: `reports/pivot_rvol_5y_500stocks_summary.csv`, `reports/pivot_rvol_5y_500stocks_all_t1_trades.csv` (`62,572` `T1` trades), `reports/pivot_rvol_5y_500stocks_all_events.csv.gz` (`208,624` total events), `reports/pivot_rvol_5y_500stocks_latest_50_trades.csv`
+
+### 1-Month Short Reversal Study: `R1–R3` Breakout + `VWAP < Candle` + `EMA(9/18)` Cross Down (`blood_short_ema918_rr/`)
+Native Blood `v0.0.28` test across all **`500 / 500`** Nifty 500 stocks (`2026-12-01` to `2026-12-30`, `21` days, `124` SL/TP `R:R` variants): **0/124 profitable** (best gross `-0.009%`, `0.06%` RT `-0.069%`, `PF 0.56`).
+- Docs: [blood_short_ema918_rr/README.md](blood_short_ema918_rr/README.md)
+- CSVs: `reports/short_ema918_1m_dec2026_grid.csv`, `reports/short_ema918_1m_dec2026_latest_50_trades.csv`
